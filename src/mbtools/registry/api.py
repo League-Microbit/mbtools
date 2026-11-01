@@ -444,6 +444,7 @@ class RegistryAPIServer(BaseAPIServer):
         self._accept_thread: threading.Thread | None = None
         self._sweep_thread: threading.Thread | None = None
         self._conn_threads: list[threading.Thread] = []
+        self.accept_error: OSError | None = None
         # Sprint 008 ticket 003: {uid: connection} for every uid *this*
         # server has granted a lock on -- populated on a successful
         # `lock` (`_dispatch_line`'s own lock branch, below), cleared on
@@ -569,8 +570,13 @@ class RegistryAPIServer(BaseAPIServer):
         while not self._stop_event.is_set():
             try:
                 conn, _addr = self._sock.accept()
-            except OSError:
-                break  # socket closed by stop()
+            except OSError as exc:
+                if not self._stop_event.is_set():
+                    # e.g. EMFILE: nothing will accept again, so the daemon
+                    # must exit and let its supervisor restart it.
+                    logger.error("api: accept failed, local api is down: %s", exc)
+                    self.accept_error = exc
+                break
             thread = threading.Thread(
                 target=self._handle_connection, args=(conn,), daemon=True
             )

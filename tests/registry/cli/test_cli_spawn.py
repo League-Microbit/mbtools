@@ -38,7 +38,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from mbtools.common import DAPLINK_VID_PID, EXIT_OK, PortInfo
+from mbtools.common import DAPLINK_VID_PID, EXIT_ERROR, EXIT_OK, PortInfo
 from mbtools.registry import cli as cli_module
 from mbtools.registry.cli import (
     DEFAULT_PUB_PORT,
@@ -321,6 +321,7 @@ def _install_fake_assembly(
     captured: dict = {}
     fake_daemon = _FakeDaemon(loop_on_stop=loop_daemon)
     fake_api = _FakeListener(bound_port=0)
+    captured["api"] = fake_api
     fake_remote_api = _FakeListener(bound_port=remote_port)
 
     def fake_assemble_registry(**kwargs):
@@ -351,6 +352,43 @@ def _run_args(tmp_path, extra: list[str] | None = None) -> list[str]:
         str(tmp_path / "devices.db"),
         *(extra or []),
     ]
+
+
+def test_run_registry_exits_with_error_when_the_api_stops_accepting(
+    monkeypatch, tmp_path, capsys
+):
+    captured, fake_daemon = _install_fake_assembly(monkeypatch, loop_daemon=True)
+    captured["api"].accept_error = OSError(24, "Too many open files")
+    args = build_parser().parse_args(_run_args(tmp_path))
+
+    rc = cli_module._run_registry(args, threading.Event())
+
+    assert rc == EXIT_ERROR
+    assert "stopped accepting" in capsys.readouterr().err
+
+
+def test_raise_nofile_limit_lifts_a_low_soft_limit(monkeypatch):
+    import resource
+
+    calls = []
+    monkeypatch.setattr(resource, "getrlimit", lambda _r: (256, resource.RLIM_INFINITY))
+    monkeypatch.setattr(resource, "setrlimit", lambda _r, lim: calls.append(lim))
+
+    cli_module._raise_nofile_limit()
+
+    assert calls == [(cli_module._DAEMON_NOFILE, resource.RLIM_INFINITY)]
+
+
+def test_raise_nofile_limit_never_lowers_a_higher_limit(monkeypatch):
+    import resource
+
+    calls = []
+    monkeypatch.setattr(resource, "getrlimit", lambda _r: (65536, 65536))
+    monkeypatch.setattr(resource, "setrlimit", lambda _r, lim: calls.append(lim))
+
+    cli_module._raise_nofile_limit()
+
+    assert calls == []
 
 
 # -- --ready-json shape --------------------------------------------------

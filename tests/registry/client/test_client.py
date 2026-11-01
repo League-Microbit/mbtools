@@ -624,3 +624,18 @@ def test_names_set_of_a_malformed_name_raises_invalid_request(server):
     with RegistryClient(server.socket_path) as client:
         with pytest.raises(InvalidRequestError):
             client.names_set("not-a-name", 20, 30)
+
+
+@pytest.mark.requires_af_unix
+def test_request_to_a_daemon_that_never_accepts_times_out(socket_dir):
+    path = f"{socket_dir}/wedged.sock"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(path)
+    listener.listen(8)
+    try:
+        client = RegistryClient(path, timeout=0.2)
+        with pytest.raises(RegistryUnavailable, match="did not answer"):
+            client.list()
+        assert client._sock is None
+    finally:
+        listener.close()

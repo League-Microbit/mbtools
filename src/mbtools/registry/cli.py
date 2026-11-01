@@ -1172,6 +1172,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     whatever mDNS already finds; it never replaces mDNS discovery.
     """
     _configure_daemon_logging()
+    _raise_nofile_limit()
     if args.windows_service:
         return run_as_windows_service(lambda stop_event: _run_registry(args, stop_event))
 
@@ -1486,8 +1487,11 @@ def _run_registry(
         # a parent process actually blocks reading from.
         print(json.dumps(ready_payload), flush=True)
 
+    def _should_stop() -> bool:
+        return stop_event.is_set() or _accept_failed(api, remote_api)
+
     try:
-        daemon.run(interval_s=args.interval, stop=stop_event.is_set)
+        daemon.run(interval_s=args.interval, stop=_should_stop)
     finally:
         # Stop order matters (ticket 009's own acceptance criterion):
         # peering, remote_api, the relay pool, and the names API can each
@@ -1508,7 +1512,36 @@ def _run_registry(
         remote_api.stop()
         api.stop()
         store.close()
+    if _accept_failed(api, remote_api):
+        print("mbregistry: an api stopped accepting connections; exiting", file=sys.stderr)
+        return EXIT_ERROR
     return EXIT_OK
+
+
+def _accept_failed(*servers: Any) -> bool:
+    return any(getattr(s, "accept_error", None) is not None for s in servers)
+
+
+#: Comfortably above anything the daemon should need, and still under
+#: select()'s FD_SETSIZE (pyserial reads with select()).
+_DAEMON_NOFILE = 1024
+
+
+def _raise_nofile_limit() -> None:
+    """launchd starts daemons with a soft limit of 256 open files."""
+    try:
+        import resource
+    except ImportError:
+        return  # Windows
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target = _DAEMON_NOFILE if hard == resource.RLIM_INFINITY else min(_DAEMON_NOFILE, hard)
+    if soft != resource.RLIM_INFINITY and soft < target:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+        except (ValueError, OSError) as exc:
+            logging.getLogger(__name__).warning(
+                "could not raise open-file limit to %d: %s", target, exc
+            )
 
 
 # ---------------------------------------------------------------------------

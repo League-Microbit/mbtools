@@ -298,6 +298,7 @@ class RemoteAPIServer(BaseAPIServer):
         self._accept_thread: threading.Thread | None = None
         self._sweep_thread: threading.Thread | None = None
         self._conn_threads: list[threading.Thread] = []
+        self.accept_error: OSError | None = None
 
         # This server's own live-connection set (ticket 006 acceptance
         # criterion #5) -- guarded by its own lock, deliberately separate
@@ -374,8 +375,11 @@ class RemoteAPIServer(BaseAPIServer):
         while not self._stop_event.is_set():
             try:
                 conn, _addr = self._sock.accept()
-            except OSError:
-                break  # socket closed by stop()
+            except OSError as exc:
+                if not self._stop_event.is_set():
+                    logger.error("remote_api: accept failed, remote api is down: %s", exc)
+                    self.accept_error = exc
+                break
             self._configure_keepalive(conn)
             thread = threading.Thread(
                 target=self._handle_connection, args=(conn,), daemon=True

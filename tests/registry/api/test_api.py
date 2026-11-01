@@ -1466,3 +1466,33 @@ def test_rescan_callbacks_default_to_none_and_are_never_required(make_server, st
 
     assert resp["ok"] is True
     client.close()
+
+
+class _FailingAcceptSocket:
+    def accept(self):
+        raise OSError(24, "Too many open files")
+
+    def close(self):
+        pass
+
+
+def test_accept_failure_is_recorded_not_silently_dropped(store, locks):
+    srv = RegistryAPIServer(
+        socket_path="/nonexistent/api.sock",
+        store=store,
+        locks=locks,
+        flash_op=FlashOp(locks=locks, store=store),
+    )
+    srv._sock = _FailingAcceptSocket()
+
+    srv._accept_loop()
+
+    assert isinstance(srv.accept_error, OSError)
+    assert srv.accept_error.errno == 24
+
+
+@pytest.mark.requires_af_unix
+def test_graceful_stop_is_not_an_accept_failure(make_server):
+    srv = make_server()
+    srv.stop()
+    assert srv.accept_error is None

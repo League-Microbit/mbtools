@@ -120,6 +120,10 @@ __all__ = [
 #: invocation changes (this ticket's own acceptance criterion).
 SOCKET_ENV_VAR = "MBREGISTRY_SOCKET"
 
+#: Every op on this socket answers promptly; silence this long means a
+#: wedged daemon, not a slow one.
+DEFAULT_REQUEST_TIMEOUT_S = 30.0
+
 
 def resolve_socket_path(
     flag_value: str | None,
@@ -336,7 +340,13 @@ class RegistryClient:
     surface.
     """
 
-    def __init__(self, socket_path: str | Path, *, win32: Any | None = None) -> None:
+    def __init__(
+        self,
+        socket_path: str | Path,
+        *,
+        win32: Any | None = None,
+        timeout: float | None = DEFAULT_REQUEST_TIMEOUT_S,
+    ) -> None:
         # On Windows, `socket_path` is actually a pipe name
         # (`registry.paths.default_pipe_name()`'s
         # r"\\.\pipe\mbregistry") -- kept as a plain str, deliberately
@@ -347,6 +357,7 @@ class RegistryClient:
             self.socket_path: str | Path = str(socket_path)
         else:
             self.socket_path = Path(socket_path)
+        self.timeout = timeout
         self._sock: socket.socket | None = None
         self._pipe_handle: int | None = None
         self._rfile: Any = None
@@ -386,6 +397,7 @@ class RegistryClient:
             return
         try:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(self.timeout)
             sock.connect(str(self.socket_path))
         except OSError as exc:
             raise RegistryUnavailable(
@@ -456,6 +468,14 @@ class RegistryClient:
             self._wfile.write("\n")
             self._wfile.flush()
             line = self._rfile.readline()
+        except TimeoutError as exc:
+            # A daemon that accepts nothing (e.g. out of file descriptors)
+            # still lets connect() land in its backlog.
+            self.close()
+            raise RegistryUnavailable(
+                f"mbregistry daemon at {self.socket_path} did not answer within "
+                f"{self.timeout:g}s; it may be wedged -- restart it"
+            ) from exc
         except OSError as exc:
             raise RegistryUnavailable(f"registry unavailable: {exc}") from exc
         if not line:
