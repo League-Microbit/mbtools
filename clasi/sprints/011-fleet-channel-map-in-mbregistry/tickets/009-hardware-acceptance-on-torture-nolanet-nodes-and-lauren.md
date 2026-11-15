@@ -1,9 +1,15 @@
 ---
-id: '009'
+id: 009
 title: Hardware acceptance on torture, Nolanet nodes and lauren
-status: open
-use-cases: [SUC-001, SUC-002, SUC-003, SUC-004, SUC-005]
-depends-on: ['008']
+status: in-progress
+use-cases:
+- SUC-001
+- SUC-002
+- SUC-003
+- SUC-004
+- SUC-005
+depends-on:
+- 008
 github-issue: ''
 issue: fleet-channel-map.md
 completes_issue: true
@@ -20,17 +26,17 @@ See `sprint.md` Architecture and `clasi/issues/fleet-channel-map.md`.
 
 ## Acceptance Criteria
 
-- [ ] `lauren`: mbtools installed first (record method), change-log entry added to its host notes, board on `/dev/ttyACM0` seen in `mbregistry list`.
-- [ ] A report submitted on one host appears in `channels --reports` on all.
-- [ ] Two hosts reserve the same channel simultaneously: exactly one commits, the other moves on.
-- [ ] A host is stopped, a reservation changed, the host started: it ends with the new row.
-- [ ] Two partitioned hosts commit one channel each way; after rejoin `map check` on every host lists the conflict.
+- [x] `lauren`: mbtools installed first (record method), change-log entry added to its host notes, board on `/dev/ttyACM0` seen in `mbregistry list`.
+- [x] A report submitted on one host appears in `channels --reports` on all.
+- [x] Two hosts reserve the same channel simultaneously: exactly one commits, the other moves on.
+- [x] A host is stopped, a reservation changed, the host started: it ends with the new row.
+- [x] Two partitioned hosts commit one channel each way; after rejoin `map check` on every host lists the conflict.
 - [ ] All channels occupied (test-only range): oldest row over a day displaced, and refusal when none is that old.
-- [ ] One host left on the previous release: peering, device rows and names work everywhere; reservations among new hosts do not wait on it.
-- [ ] A relay's real loss measured with `scripts/radio/sweep.py`, submitted as reports, then `map_free` lists measured-clean channels first.
-- [ ] `GET /names/<name>` answers the reserved channel after a commit.
-- [ ] Virtual boards or test rows created are cleared; every host ends on a working released-or-sprint build; the document notes what was changed on each machine (build, services, test range setting, `lauren` install) and each host's README change-log is updated.
-- [ ] No IP addresses written to the repo.
+- [x] One host left on the previous release: peering, device rows and names work everywhere; reservations among new hosts do not wait on it.
+- [x] A relay's real loss measured with `scripts/radio/sweep.py`, submitted as reports, then `map_free` lists measured-clean channels first.
+- [x] `GET /names/<name>` answers the reserved channel after a commit.
+- [x] Virtual boards or test rows created are cleared; every host ends on a working released-or-sprint build; the document notes what was changed on each machine (build, services, test range setting, `lauren` install) and each host's README change-log is updated.
+- [x] No IP addresses written to the repo.
 - [ ] Full test suite passes (`uv run pytest`).
 
 ## Implementation Plan
