@@ -17,17 +17,17 @@ and `scripts/radio/sweep.py` are the repository's own; the timing and
 "two at once" helper was a throw-away script outside the repository. Every
 real MAC address below is abbreviated; no IP addresses are given.
 
-## torture was dropped part-way
+## torture: dropped for a while, then back
 
 Mid-session the team lead stopped the use of `torture`: it had crashed and restarted
-by itself four times since 02:35 UTC on 2026-11-15 (unclean stops, no shutdown in
-the journal), and on its current boot only one of its four micro:bits enumerated;
-nobody had touched it. Every case in this document had already run, with `torture`
-as a peer and as the host for case 0, 7 (the sweep ran from it) and the final
-checks, before that message; nothing was started on it afterwards. Its build was
-left at `0.20261101.1` as installed. When this was written the other registries
-still showed it as a peer (`gipeg` `free`, `gopiv`/`pugit` `gone`) and `map check`
-on `meili` was ok; it had not yet gone down, so no peer-loss reaction was observed.
+by itself four times since 02:35 UTC on 2026-11-15 (boots at 02:38, 02:40, 03:09,
+03:56; unclean stops, no shutdown in the journal) and on its boot only one of its
+four micro:bits enumerated; nobody had touched it. Cases 0-10 had already run, with
+`torture` as a peer and as the host for the sweep, before that message. The
+stakeholder then fitted a new power supply; it rebooted at 06:10:39 UTC and was put
+back in scope. Uptime as a data point: 6 minutes when I reconnected, 13 minutes when
+I finished (about 06:23 UTC), no crash in that time. Too short to say the supply cured
+it.
 
 ## Verdict
 
@@ -44,7 +44,7 @@ on `meili` was ok; it had not yet gone down, so no peer-loss reaction was observ
 | 8 | `GET /names/<name>` and `mbrelay names get` follow a reservation | pass |
 | 9 | mDNS TXT record | pass |
 | 10 | Network identity | pass; the Wi-Fi label is unknown on five of six hosts |
-| L | `lauren`: install, service, board in `mbregistry list` | pass, with a different install path than the deploy script's (below) and a board that does not announce |
+| L | `lauren`: install, service, board in `mbregistry list` | pass, with a different install path than the deploy script's (below). Its relay `gapit` first did not announce; the team lead reflashed it (below) and it and `pugit` are now real owners |
 
 Defects and surprises: see "Findings" at the end.
 
@@ -133,8 +133,9 @@ The board on `lauren`'s `/dev/ttyACM0` is in `mbregistry list`, with the chip na
 announcement received during probe"). It is the same board (uid `6a1bde6d`) that
 `torture` listed as `gapit` with firmware `-` before it was moved. Consequence for
 this run: the owner rule did not accept it (`map_reserve gapit` on `lauren` answers
-`not_owner`, see Findings 3), so `lauren` was exercised with a registered virtual
-board `s011-sim` and as a peer.
+`not_owner`, see Findings 3), so in the first pass `lauren` was exercised with a registered virtual
+board `s011-sim` and as a peer. Later the board was reflashed (Findings 3) and
+`pugit` was moved there, so the re-check below uses `lauren`'s real relays.
 
 ## Case 0 -- step 0: a commit forgets `seen_channel`
 
@@ -501,41 +502,40 @@ on the fake `02:00:00:00:00:11`) are kept by design.
 
 ## Findings
 
-1. **Stale port on `torture` (observation, not fixed).** After the reboot the one
-   micro:bit on USB (`gipeg`, RADIOBRIDGE relay) is `/dev/ttyACM0`, but the
-   registry still records `/dev/ttyACM3` and lists it `free`. Opening it through
-   the registry fails (`could not open port /dev/ttyACM3: No such file`) -- a
-   restart of the registry (done several times this session) does not correct
-   it. The three missing boards (`gopiv`, `pugit`, `gapit` there) are `gone`; they
-   were unplugged on purpose. `gipeg`'s record is the only one that points at a
-   port that does not exist. As a consequence the sweep could not use `gipeg` and
-   `torture` could not take part in the cross-host sweep as a receiver; and
-   `radiolab.open_boards` crashed on it (fixed, below).
+1. **Stale port on `torture` (found, fixed in `e85d48d`).** After a reboot the
+   one micro:bit on USB (`gipeg`) was `/dev/ttyACM0`, but the registry kept
+   `/dev/ttyACM3` and `last_seen` hours old, `state` `connected`, so every open failed
+   with "No such file". Cause: `Daemon.run_once` only calls `Store.upsert_attached`
+   (which refreshes the port) for a uid that is not already a connected local row.
+   After a daemon restart the row from the previous run is still `connected`, the
+   uid is in the scan, so nothing updates the port when the board comes back on a
+   different one. The fix refreshes the port whenever a known, attached uid is
+   scanned on a port other than the stored one (no reprobe). Test:
+   `tests/registry/daemon/test_daemon.py::test_known_uid_back_on_another_port_after_restart_refreshes_the_port`
+   (fails without the fix). On `torture` after redeploy: `mbregistry list` shows
+   `gipeg ... /dev/ttyACM0` and `survey.py gipeg` answers
+   `DEVICE:RADIOBRIDGE:relay:gipeg:... version: 0.20260913.2 ... caps: CGT`.
 2. **Harness defect, fixed (commit `9d577dd`).** `scripts/radio/radiolab.py`
    `open_boards` let a board whose stream broke during the reset (Findings 1)
    abort the whole run with a traceback; it now prints `!! <name>: stream failed:
    ...` and skips the board, like it already does for a board that cannot be
    opened.
-3. **`lauren`'s board does not announce.** `gapit` is attached but the registry
-   probe gets no announcement, so its state is `attached_no_announce` and the
-   owner rule (a *connected* board of that name) refuses it: `map_reserve gapit`
-   on `lauren` answers `not_owner`. The board also showed firmware `-` on
-   `torture` before it was moved, so it is a property of this micro:bit (firmware
-   or state), not of `lauren`. Not diagnosed further (flashing and re-roling are
-   out of scope). Whether a relay that is attached, whose chip name matches, but
-   that does not announce should count as an owner is a question for the design;
-   as written the document says "connected", and the code agrees.
-4. **A `none` row cannot be deleted, and keeps `seen_channel`.** After `map_clear`
-   on a robot that was last heard on 40, `map check` reports `mismatch: gipeg has no
-   channel but was heard on 40` indefinitely; the only way out is a reserve and a
-   clear again (the commit now clears `seen_channel`). The document describes
-   the rule (section 10.8) but not the cleanup. A test that calls `map_seen`
-   on a real robot name leaves a mismatch behind; the acceptance run used
-   `map_seen` only once, on `gipeg`, and cleaned it that way.
-5. **`last_seen` on a fresh commit.** A committed row keeps the previous row's
-   `last_seen`, so `mbregistry map` shows `LAST SEEN 18m ago` for a row committed
-   seconds ago, and a tombstone's age is the age of the robot's last report, not
-   of the clear. It matches section 3.1 but is easy to misread.
+3. **`lauren`'s board did not announce (resolved, not a code defect).** `gapit` was
+   attached but the probe got no announcement, so its state was
+   `attached_no_announce` and the owner rule (a *connected* board) refused it
+   (`map_reserve gapit` -> `not_owner`); `torture` had shown it as firmware `-`
+   too. That was the board's firmware state: the team lead reflashed it
+   (2026-11-15 about 06:20 UTC, released relay firmware `0.20260913.2` via
+   `mbdeploy deploy`, with a CTRL-AP mass erase) and it now announces as a relay.
+   An earlier statement here that it was a property of the design is withdrawn.
+4. **A `none` row kept `seen_channel` (fixed in `5c4bbcc`).** `map_clear` on a
+   robot last heard on another channel left a permanent `mismatch: ... has no
+   channel but was heard on N`. A clear or displacement now writes `seen_channel`
+   NULL; a later `map_seen` on a non-derived channel raises the mismatch, and one
+   on the derived channel turns the row into `default`.
+5. **`last_seen` on a fresh commit (fixed in `5c4bbcc`).** A committed row kept the
+   previous row's `last_seen`, so it showed an old age and could count as
+   displaceable. A commit now sets `last_seen` to now.
 6. **Case 8 was weak on the channel number.** `gipeg`'s derived channel is 70, the
    channel reserved in that check, so only the `source: "registry"` field (not the
    number) shows the answer came from the reservation. A reservation on a
@@ -552,4 +552,84 @@ on the fake `02:00:00:00:00:11`) are kept by design.
    owners are reported with the registry's own host name (`magni`, `meili`,
    `hodr`, `torture`, `lauren`, `loki`), consistently, so this did not affect the
    map.
-9. **Occasional 2 s claim waits** right after restarts (see "Reserve timings").
+9. **`test_api.py::test_watch_acks_then_streams_published_events_in_order` is a
+   pre-existing load-sensitive flake, not ours** (see "Re-check" below).
+10. **Occasional 2 s claim waits** right after restarts (see "Reserve timings").
+
+## Re-check after the follow-up fixes (2026-11-15, 06:15-06:30 UTC)
+
+Commits: `5c4bbcc` (clear/displace forget `seen_channel`; commit sets
+`last_seen` to now; document rules updated, tests added) and `e85d48d`
+(stale port). The final wheel (same version string `0.20261101.1`, installed with
+`--force-reinstall --no-deps`; `uv pip install --reinstall` on `loki`) went onto all
+six hosts, each restarted once; `mbregistry list` showed no lock on `lauren` first.
+All six report `0.20261101.1`, active.
+
+**Flaky test verdict.** `tests/registry/api/test_api.py` alone, five runs on the
+sprint branch: 4 passed (71 each), 1 run had one failure
+(`test_watch_acks_then_streams_published_events_in_order`, 70 s, a socket-read
+timeout). Same file, six runs in a `git worktree` of `main` (commit `568cd4e`,
+removed afterwards): 4 passed, 2 failed (one with the same watch test timing out,
+130 s for the other run). So it flakes on `main` as often as on the branch,
+with or without the full-suite load: a third pre-existing load-sensitive failure,
+next to `test_cli_spawn.py::test_ready_json_line_reaches_a_real_pipe_promptly` and
+`test_peering.py::test_real_zeroconf_loopback_two_registries_discover_each_other`.
+
+**Commit leaves a fresh row; `map check` clean.** `meili`, `gitev` reserved and
+committed:
+
+    gitev  56  reserved  meili  4s ago        (magni: 15 s ago)
+    channel map ok: no conflicts, mismatches or poor channels    exit 0
+
+**Clear after hearing it elsewhere is clean.** `gitev` heard on 40 (`mismatch: gitev
+is on channel 56 but was heard on 40`, exit 1), then `map_clear`:
+
+    kind: none   seen_channel: None
+    channel map ok ...  exit 0       (meili and magni)
+
+On `lauren`'s real relays (owner rule with real attached boards): `reserve-commit
+pugit` -> 56, `map check` ok, `LAST SEEN 1s ago`; `meili` and `hodr` asked to
+reserve `pugit` -> `error: not_owner: pugit is not attached to this host`; `gapit`
+reserved 62, heard on 40 -> mismatch (exit 1), `map_clear` of both -> `map check`
+ok. Heard on the derived channel after a clear (`gitev`, derived 21) -> `kind:
+default`, `map check` ok; it was then reserved and cleared again so no `default`
+test row is left.
+
+**Old tombstones.** The four `none` rows from the first pass (`gipeg`, `gitev`,
+`vevav`, `vitut`) already had `seen_channel` NULL (they had been reserved, then
+cleared, after step 0, so the commit had forgotten it): harmless, nothing to clean.
+Rows cleared with the fixed build (`gapit`, `pugit`, `gitev`) are also NULL.
+
+**torture as seen by the others** (it was up again; `meili`, `loki`, `hodr`,
+`magni`, `lauren`): `gipeg` `free` at `/dev/ttyACM0`, `gopiv` `gone` (and on
+`hodr` two more old `gone` rows), listed as an ordinary reachable peer, not
+`peer unreachable`. With it peered, reserve times are unchanged: `meili`
+0.018-0.021 s (named), `magni` 0.047-0.071 s, `lauren` 0.025-0.030 s (unnamed).
+I did not see torture vanish from the others' point of view (it was never
+unreachable while I was watching), so how a reservation behaves when it disappears
+under a claim was not observed; the documented rule is that an unreachable peer
+costs at most the two 2-second waits.
+
+**Radio.** Sweep from `torture` (transmitter `gitev`; channels 11, 47, 56, 83, 50
+packets) with `lauren`'s `pugit` and `torture`'s own `gipeg` now receiving:
+
+    ch    pugit  gipeg  vevav  vitut  togov
+    11     100%    18%    10%    10%    10%
+    47       8%    86%     0%     0%     0%
+    56      40%    54%     0%     0%     0%
+    83      64%    96%     0%     0%     4%
+
+`vevav`, `vitut` and `togov` look as before; `pugit` and `gipeg` do not (high loss
+in the clean band, 100% at 11). They are not Wi-Fi-band effects; placement, or the
+relays not tuning, is more likely. Not diagnosed and **not** imported as reports.
+
+**End state.** Every test row is a `none` row with `seen_channel` NULL (`gapit`,
+`gipeg`, `gitev`, `pugit`, `vevav`, `vitut`); `map check` exit 0 on all six hosts;
+no range drop-in; `/tmp/s011` removed everywhere; reports unchanged (76).
+`meili`'s `mbregistry list` and `mbregistry map` at the end:
+
+    free  pugit  lauren     free  vevav  hodr     gone  zetuv  magni   free  gitev  local
+    free  gipeg  torture    free  gapit  lauren   free  vitut  magni   free  togov  loki
+    gone  gopiv  torture    gone  gozop/zetog  agony
+    NAME   CHANNEL  KIND  ...  (gapit, gipeg, gitev, pugit, vevav, vitut: none)
+    channel map ok: no conflicts, mismatches or poor channels    exit 0
