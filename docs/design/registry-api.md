@@ -600,6 +600,18 @@ peer's `remote_api` the same question instead. A future ticket adding a
 remote caller would wire the same four `BaseAPIServer` methods into
 `remote_api.RemoteAPIServer`'s own dispatch, not re-port them.
 
+### Channel map ops (sprint 011)
+
+`channels_report`, `channels_scores`, `channels_reports`, `map_seen`, `map_list`,
+`map_free`, `map_reserve`, `map_commit`, `map_release` and `map_clear` are served
+on this socket and on the remote TCP API with the same requests and answers, and
+`watch` carries a `map_row` event when a map row changes. Their requests,
+answers, error codes (`not_owner`, `held`, `claimed`, `recent`, `claim_expired`,
+`unknown_claim`, `channel_out_of_range`, `no_channel`, `no_channel_map`), the
+peer messages and the storage rules are specified in
+[`channel-map.md`](channel-map.md). `names_get` and `GET /names/<name>` answer a
+robot's reserved channel when the map has one.
+
 ### The other caller: robot-console, over HTTP (sprint 004, ticket 007)
 
 `registry.console_compat.names_api.NamesAPI` serves `GET/PUT/DELETE

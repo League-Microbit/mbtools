@@ -111,6 +111,9 @@ common invocation.
 
 - `mbregistry list [--json]` — list every micro:bit the local daemon (and
   its peers) know about.
+- `mbregistry map [check]` / `mbregistry channels [--reports]` — show the
+  fleet channel map (reserved robot channels, conflicts and mismatches) and the
+  measured loss per channel; see `docs/design/channel-map.md`.
 - `mbdeploy deploy <name> --repo OWNER/REPO[@TAG]` — flash the named
   device from a GitHub release (`--hex FILE` flashes a local `.hex` file
   instead).

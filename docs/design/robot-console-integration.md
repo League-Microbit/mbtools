@@ -101,6 +101,14 @@ over SWD; that should move into mbregistry rather than stay in robot-console.
 Use `names_get` / `names_set` on the local socket. They replace
 `mbrelayRegistry.ts` and its `GET` that creates entries on read.
 
+### 3.5 Channel map
+
+The registry also keeps a fleet channel map (reserved robot channels and shared
+channel-loss reports). `names_get` follows its reservations with no change to the
+console. Sending loss and association reports, reserving and committing a channel
+around a write to a robot, and reading the map are specified, with worked examples
+of each call, in [`channel-map.md`](channel-map.md).
+
 ## 4. Finding or starting a registry (the fallback)
 
 robot-console must work on a machine where no mbregistry is running. It

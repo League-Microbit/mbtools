@@ -1,9 +1,16 @@
 ---
-id: '008'
+id: 008
 title: 'Documentation: channel-map reference'
-status: open
-use-cases: [SUC-001, SUC-002, SUC-003, SUC-004, SUC-005]
-depends-on: ['005', '007']
+status: done
+use-cases:
+- SUC-001
+- SUC-002
+- SUC-003
+- SUC-004
+- SUC-005
+depends-on:
+- '005'
+- '007'
 github-issue: ''
 issue: fleet-channel-map.md
 completes_issue: false
@@ -20,12 +27,12 @@ See `sprint.md` Architecture and `clasi/issues/fleet-channel-map.md`.
 
 ## Acceptance Criteria
 
-- [ ] `docs/design/channel-map.md`: purpose, the three tables, every peer message, every client operation with exact JSON request, answer and error codes, storage/merge rules, reservation sequence with timings (2 s, 2 s, 30 s, 5 retries), picking and scoring, TXT keys, mixed-version behaviour, test-only range setting.
-- [ ] A worked example (request and answer) of each call a console makes: report loss, report an association, list free channels, reserve, commit, release, list the map.
-- [ ] `docs/design/registry-api.md` and `docs/design/robot-console-integration.md` updated to point at it.
-- [ ] Examples verified against the code by a test that runs them through a loopback registry (or a checked script), so the document cannot drift.
-- [ ] No IP addresses in any doc.
-- [ ] Full test suite passes (`uv run pytest`).
+- [x] `docs/design/channel-map.md`: purpose, the three tables, every peer message, every client operation with exact JSON request, answer and error codes, storage/merge rules, reservation sequence with timings (2 s, 2 s, 30 s, 5 retries), picking and scoring, TXT keys, mixed-version behaviour, test-only range setting.
+- [x] A worked example (request and answer) of each call a console makes: report loss, report an association, list free channels, reserve, commit, release, list the map.
+- [x] `docs/design/registry-api.md` and `docs/design/robot-console-integration.md` updated to point at it.
+- [x] Examples verified against the code by a test that runs them through a loopback registry (or a checked script), so the document cannot drift.
+- [x] No IP addresses in any doc.
+- [x] Full test suite passes (`uv run pytest`).
 
 ## Implementation Plan
 
