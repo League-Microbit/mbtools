@@ -136,6 +136,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import unquote
 
+from mbtools.registry.channelmap import ChannelMap
 from mbtools.registry.console_compat.relay_pool import DEFAULT_NAMES_API_PORT
 from mbtools.registry.store import Entry, Store
 
@@ -251,8 +252,10 @@ class NamesAPI:
         lock: "threading.RLock | None" = None,
         name_set_callback: "Callable[[Entry], None] | None" = None,
         name_clear_callback: "Callable[[str], None] | None" = None,
+        channel_map: "ChannelMap | None" = None,
     ) -> None:
         self._store = store
+        self._channel_map = channel_map
         self._host = host
         self._port = port
         self._lock = lock if lock is not None else threading.RLock()
@@ -319,6 +322,10 @@ class NamesAPI:
         """``GET /names/<name>`` -- see the module docstring's
         "write-on-read trap" and "Every write replicates" sections."""
         try:
+            link = self._channel_map.reserved_link(name) if self._channel_map else None
+            if link is not None:
+                channel, group, _ = link
+                return 200, {"channel": channel, "group": group, "source": "registry"}
             with self._lock:
                 existing = self._store.get_name(name)
                 entry = self._store.resolve(name)

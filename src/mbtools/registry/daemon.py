@@ -469,6 +469,12 @@ class Daemon:
                     )
                     attached.append(record)
                     locally_owned_now.add(uid)
+                else:
+                    known = self._store.get(uid)
+                    if known is not None and known.port != info.port:
+                        self._store.upsert_attached(
+                            uid, info.port, format_vid_pid(info.vid, info.pid)
+                        )
 
             for uid in previously_attached - current.keys():
                 status = self.locks.status(uid)

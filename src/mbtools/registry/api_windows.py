@@ -112,6 +112,7 @@ import time
 from typing import Any, Callable
 
 from mbtools.common import CODE_INVALID_REQUEST
+from mbtools.registry.channelops import CHANNEL_OPS
 from mbtools.registry._api_base import BaseAPIServer, _error
 from mbtools.registry.locks import HolderRef, LockManager
 from mbtools.registry.paths import default_pipe_name
@@ -945,6 +946,8 @@ class WindowsPipeAPIServer(BaseAPIServer):
             resp = self._op_names_clear(req)
         elif op == "names_list":
             resp = self._op_names_list(req)
+        elif op in CHANNEL_OPS:
+            resp = self._op_channel(op, req)
         else:
             resp = _error(CODE_INVALID_REQUEST, f"unknown op {op!r}")
         self._write(wfile, resp)

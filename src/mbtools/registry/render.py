@@ -415,3 +415,123 @@ def render_rescan_json(
     if devices is not None:
         payload.update(render_json(devices, sort_by=sort_by))
     return payload
+
+
+BAD_LOSS_PCT = 10.0
+
+
+def _age(then: float | None, now: float) -> str:
+    if then is None:
+        return "-"
+    secs = max(0, int(now - then))
+    if secs < 90:
+        return f"{secs}s ago"
+    if secs < 5400:
+        return f"{secs // 60}m ago"
+    if secs < 129600:
+        return f"{secs // 3600}h ago"
+    return f"{secs // 86400}d ago"
+
+
+def _loss(value: float | None) -> str:
+    return "unknown" if value is None else f"{value:.1f}%"
+
+
+def _map_status(row: dict[str, Any]) -> str:
+    flags = []
+    if row.get("conflict"):
+        flags.append("CONFLICT")
+    if row.get("mismatch"):
+        seen = row.get("seen_channel")
+        flags.append(f"MISMATCH (heard on {seen})" if row["kind"] != "none" else
+                     f"MISMATCH (on {seen}, none assigned)")
+    return ", ".join(flags)
+
+
+def render_map(rows: list[dict[str, Any]], *, now: float | None = None) -> str:
+    if now is None:
+        now = time.time()
+    if not rows:
+        return "the channel map is empty"
+    table = [
+        [
+            r["name"],
+            "-" if r["channel"] is None else str(r["channel"]),
+            r["kind"],
+            r.get("owner_host") or "-",
+            _age(r.get("last_seen"), now),
+            _map_status(r),
+        ]
+        for r in sorted(rows, key=lambda r: r["name"])
+    ]
+    return _table(table, ["NAME", "CHANNEL", "KIND", "OWNER", "LAST SEEN", "STATUS"])
+
+
+def channel_of(row: dict[str, Any]) -> str:
+    return "-" if row["channel"] is None else str(row["channel"])
+
+
+def map_problems(
+    rows: list[dict[str, Any]], scores: list[dict[str, Any]]
+) -> list[str]:
+    loss = {s["channel"]: s["score"] for s in scores if s["score"] is not None}
+    out = []
+    for r in sorted(rows, key=lambda r: r["name"]):
+        if r.get("conflict"):
+            out.append(f"conflict: {r['name']} shares channel {r['channel']} with another robot")
+        if r.get("mismatch"):
+            if r["kind"] == "none":
+                out.append(
+                    f"mismatch: {r['name']} has no channel but was heard on {r['seen_channel']}"
+                )
+            else:
+                out.append(
+                    f"mismatch: {r['name']} is on channel {channel_of(r)} "
+                    f"but was heard on {r['seen_channel']}"
+                )
+        channel = r["channel"]
+        if r["kind"] != "none" and channel is not None and loss.get(channel, 0.0) >= BAD_LOSS_PCT:
+            out.append(
+                f"poor channel: {r['name']} is on channel {channel}, "
+                f"{loss[channel]:.1f}% loss on this network"
+            )
+    return out
+
+
+def render_scores(scores: list[dict[str, Any]], *, now: float | None = None) -> str:
+    if now is None:
+        now = time.time()
+    table = [
+        [
+            str(s["channel"]),
+            _loss(s["score"]),
+            str(s["reports"]),
+            _age(s["newest"], now),
+            s["occupant"] or "-",
+        ]
+        for s in scores
+    ]
+    return _table(table, ["CHANNEL", "LOSS", "REPORTS", "NEWEST", "OCCUPANT"])
+
+
+def render_reports(reports: list[dict[str, Any]], *, now: float | None = None) -> str:
+    if now is None:
+        now = time.time()
+    if not reports:
+        return "no reports"
+    table = [
+        [
+            _age(r["measured_at"], now),
+            str(r["channel"]),
+            _loss(r["loss_pct"]),
+            f"{r['polls_lost']}/{r['polls_sent']}",
+            r.get("robot") or "-",
+            r.get("relay") or "-",
+            r.get("reporter_host") or "-",
+            r.get("network_label") or r.get("network_mac") or "-",
+        ]
+        for r in reports
+    ]
+    return _table(
+        table, ["MEASURED", "CHANNEL", "LOSS", "LOST/SENT", "ROBOT", "RELAY", "REPORTER", "NETWORK"]
+    )

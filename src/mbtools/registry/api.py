@@ -138,7 +138,7 @@ from mbtools.common import (
 )
 from mbtools.registry._api_base import (
     _ENDPOINT_FLASH_READ_TIMEOUT_S,
-    _WATCH,
+    _WatchSubscription,
     BaseAPIServer,
     _EndpointConn,
     _EndpointError,
@@ -152,6 +152,7 @@ from mbtools.registry.virtual import (
     is_virtual,
     validate_registration,
 )
+from mbtools.registry.channelops import CHANNEL_OPS
 from mbtools.registry.eventbus import EventBus
 from mbtools.registry.flash import FlashOp, HexValidationError
 from mbtools.registry.locks import KIND_FLASH, HolderRef, LockManager
@@ -659,19 +660,19 @@ class RegistryAPIServer(BaseAPIServer):
         try:
             stream_record: DeviceRecord | None = None
             registration: VirtualRegistration | None = None
-            watch_requested = False
+            watch_sub: _WatchSubscription | None = None
             for raw_line in rfile:
                 line = raw_line.strip()
                 if not line:
                     continue
                 result = self._dispatch_line(line, pid, holder, acquired_uids, wfile, conn)
-                if result is _WATCH:
+                if isinstance(result, _WatchSubscription):
                     # Sprint 008 ticket 001: ``watch`` was accepted --
                     # this connection leaves ordinary request/response
                     # dispatch for the rest of its life (mirrors
                     # remote_api.RemoteAPIServer's own "stream"/"watch"
                     # handoff).
-                    watch_requested = True
+                    watch_sub = result
                     break
                 if isinstance(result, VirtualRegistration):
                     # ``register_board`` was accepted and acked: this
@@ -689,8 +690,8 @@ class RegistryAPIServer(BaseAPIServer):
                     break
             if registration is not None:
                 self._hold_registration(conn, registration)
-            elif watch_requested:
-                self._handle_watch(wfile)
+            elif watch_sub is not None:
+                self._handle_watch(wfile, watch_sub)
             elif stream_record is not None:
                 self._handle_stream(conn, holder, acquired_uids, stream_record)
         except (ConnectionError, OSError):
@@ -733,7 +734,7 @@ class RegistryAPIServer(BaseAPIServer):
         ``stream`` (sprint 008 ticket 004) returns the resolved
         :class:`~mbtools.registry.store.DeviceRecord` to stream; a
         successfully-accepted ``watch`` (sprint 008 ticket 001) returns
-        the shared :data:`~mbtools.registry._api_base._WATCH` sentinel.
+        a :class:`~mbtools.registry._api_base._WatchSubscription`.
         Either non-``None`` return tells the caller
         (:meth:`_handle_connection`) to stop reading further JSON lines
         and hand the connection to :meth:`_handle_stream`/
@@ -798,14 +799,14 @@ class RegistryAPIServer(BaseAPIServer):
             resp = self._op_names_clear(req)
         elif op == "names_list":
             resp = self._op_names_list(req)
+        elif op in CHANNEL_OPS:
+            resp = self._op_channel(op, req)
         elif op == "stream":
             resp, record = self._op_stream_precheck(req, holder)
             self._write(wfile, resp)
             return record
         elif op == "watch":
-            resp = self._op_watch()
-            self._write(wfile, resp)
-            return _WATCH
+            return self._op_watch(wfile)
         elif op == "register_board":
             resp, reg = self._op_register_board(req, conn)
             self._write(wfile, resp)

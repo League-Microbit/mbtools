@@ -98,6 +98,8 @@ from mbtools.common import (
     CODE_NOT_FOUND,
     CODE_NOT_LOCKED,
 )
+from mbtools.registry import channelops
+from mbtools.registry.channelmap import ChannelMap
 from mbtools.registry.eventbus import EventBus
 from mbtools.registry.locks import (
     KIND_FLASH,
@@ -144,14 +146,12 @@ __all__ = ["BaseAPIServer", "EVENT_DEVICE_REMOVED", "EVENT_PEER_REMOVED"]
 
 logger = logging.getLogger(__name__)
 
-#: Sentinel ``_dispatch_line`` return value (both ``api.py`` and
-#: ``remote_api.py``) for a successfully-accepted ``watch`` -- distinct
-#: from ``None`` (every ordinary op) and from a real ``DeviceRecord`` (a
-#: successfully-accepted ``stream``), so the caller (``_handle_connection``)
-#: can tell the three apart and hand the connection to the right handler.
-#: Relocated here from ``remote_api.py`` (ticket 004) so both concrete
-#: subclasses share the one sentinel instead of each minting its own.
-_WATCH = object()
+#: ``_dispatch_line`` return value for an accepted ``watch``: the queue
+#: already subscribed before the ack was written.
+class _WatchSubscription:
+    def __init__(self, queue: Any) -> None:
+        self.queue = queue
+
 
 #: Sprint 010 ticket 002's own two new local-``EventBus`` event types,
 #: fired by :meth:`BaseAPIServer._op_rescan` for every row
@@ -553,20 +553,18 @@ class BaseAPIServer:
             assert record is not None
             return {"ok": True, "device": self._device_dict(record)}
 
-    def _op_watch(self) -> dict[str, Any]:
-        """``watch()`` (sprint 008 ticket 001): the request/ack half only
-        -- no precondition to check (unlike ``lock``/``unlock``, every
-        connection may watch), so this always succeeds. A concrete
-        subclass's dispatch writes this response, then hands the
-        connection to :meth:`_handle_watch` instead of returning to read
-        further request lines, exactly the way ``remote_api
-        .RemoteAPIServer``'s ``stream`` op already switches a connection
-        out of ordinary request/response dispatch (see that module's own
-        "Protocol synchronization note").
-        """
-        return {"ok": True}
+    def _op_watch(self, wfile: Any) -> _WatchSubscription:
+        """Subscribe, then write the ack, so an event published once the
+        client has the ack is never missed."""
+        q = self._eventbus.subscribe()
+        try:
+            self._write(wfile, {"ok": True})
+        except BaseException:
+            self._eventbus.unsubscribe(q)
+            raise
+        return _WatchSubscription(q)
 
-    def _handle_watch(self, wfile: Any) -> None:
+    def _handle_watch(self, wfile: Any, sub: _WatchSubscription) -> None:
         """``watch``'s data half: subscribe to :attr:`_eventbus` and
         write every event it produces to ``wfile``, one JSON line each,
         until the connection breaks or is closed from the other end.
@@ -585,7 +583,7 @@ class BaseAPIServer:
         that a broken connection never explicitly removes is exactly the
         "leaked queue" this ticket's acceptance criteria rule out.
         """
-        q = self._eventbus.subscribe()
+        q = sub.queue
         try:
             while True:
                 event = q.get()
@@ -800,7 +798,18 @@ class BaseAPIServer:
                 entry = self._store.get_name(str(name))
             except ValueError as exc:
                 return _error(CODE_INVALID_REQUEST, str(exc))
-            return {"ok": True, "entry": _entry_dict(entry) if entry is not None else None}
+            return {"ok": True, "entry": self._reserved_entry(str(name), entry)}
+
+    def _reserved_entry(self, name: str, entry: Entry | None) -> dict[str, Any] | None:
+        link = self.channel_map.reserved_link(name) if self.channel_map is not None else None
+        if link is None:
+            return _entry_dict(entry) if entry is not None else None
+        channel, group, set_at = link
+        base = _entry_dict(entry) if entry is not None else {
+            "name": name, "updated": set_at, "conflict": [], "channel_conflict": [],
+        }
+        base.update(channel=channel, group=group, source="registry")
+        return base
 
     def _op_names_set(self, req: dict[str, Any]) -> dict[str, Any]:
         """``names_set(name, channel, group)``: explicit assignment
@@ -855,7 +864,20 @@ class BaseAPIServer:
         """
         with self._lock:
             entries = self._store.listing()
-        return {"ok": True, "entries": [_entry_dict(e) for e in entries]}
+        out = [self._reserved_entry(e.name, e) for e in entries]
+        if self.channel_map is not None:
+            known = {e.name for e in entries}
+            for row in self.channel_map.store.map_rows():
+                if row["name"] not in known:
+                    extra = self._reserved_entry(row["name"], None)
+                    if extra is not None and extra["source"] == "registry":
+                        out.append(extra)
+        return {"ok": True, "entries": out}
+
+    channel_map: "ChannelMap | None" = None
+
+    def _op_channel(self, op: str, req: dict[str, Any]) -> dict[str, Any]:
+        return channelops.handle(self.channel_map, op, req)
 
     # -- stream sub-protocol (sprint 003 ticket 007; relocated here
     # sprint 008 ticket 004 -- see the module docstring's "The framed

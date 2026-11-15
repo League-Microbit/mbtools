@@ -105,7 +105,11 @@ from mbtools.registry.peering import (
 from mbtools.registry.remote_api import DEFAULT_REMOTE_PORT, RemoteAPIServer
 from mbtools.registry.paths import LINUX_SYSTEM_UNIT_PATH, LINUX_UDEV_RULE_PATH
 from mbtools.registry.render import (
+    map_problems,
     render_json,
+    render_map,
+    render_reports,
+    render_scores,
     render_rescan_json,
     render_rescan_summary,
     render_table,
@@ -130,6 +134,9 @@ from mbtools.registry.service_windows import (
     cmd_install_service_windows,
     run_as_windows_service,
 )
+from mbtools.registry.channelmap import ChannelMap, device_owner_check
+from mbtools.registry.channelops import attach_watch
+from mbtools.registry.channelstore import ChannelStore
 from mbtools.registry.store import DEFAULT_DB_PATH, Store
 from mbtools.registry.usbwatch import PollingPortWatcher, PortWatcher
 
@@ -139,6 +146,9 @@ __all__ = [
     "cmd_list",
     "cmd_unlock",
     "cmd_rescan",
+    "cmd_map",
+    "cmd_map_check",
+    "cmd_channels",
     "cmd_run",
     "cmd_install_service",
     "cmd_service_install",
@@ -467,6 +477,74 @@ def cmd_unlock(args: argparse.Namespace) -> int:
     suffix = format_lock_suffix(holder.get("label"), holder.get("since"), now=time.time())
     print(f"mbregistry: {args.uid}: released {released['kind']} lock{suffix}")
     return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
+# map / channels -- read-only views of the channel map
+# ---------------------------------------------------------------------------
+
+
+def _with_map_client(args: argparse.Namespace, fn: Any) -> int:
+    socket_path = find_local_api_address(args.socket, _SOCKET_ENV_VAR)
+    try:
+        with RegistryClient(socket_path) as client:
+            return fn(client)
+    except RegistryUnavailable as exc:
+        print(f"mbregistry: {exc}", file=sys.stderr)
+        print(
+            "mbregistry: is the daemon running? start it with 'mbregistry run'",
+            file=sys.stderr,
+        )
+        return EXIT_NO_DAEMON
+    except RegistryClientError as exc:
+        print(f"mbregistry: {exc.message}", file=sys.stderr)
+        return exc.exit_code
+
+
+def cmd_map(args: argparse.Namespace) -> int:
+    """``mbregistry map [--json]``: every channel map row, conflicts and mismatches marked."""
+
+    def run(client: RegistryClient) -> int:
+        rows = client.map_list()
+        if args.json:
+            print(json.dumps(rows, indent=2))
+        else:
+            print(render_map(rows))
+        return EXIT_OK
+
+    return _with_map_client(args, run)
+
+
+def cmd_map_check(args: argparse.Namespace) -> int:
+    """``mbregistry map check [--json]``: exit 1 on a conflict, a mismatch or a poor channel."""
+
+    def run(client: RegistryClient) -> int:
+        problems = map_problems(client.map_list(), client.channels_scores())
+        if args.json:
+            print(json.dumps({"ok": not problems, "problems": problems}, indent=2))
+        elif problems:
+            print("\n".join(problems))
+        else:
+            print("channel map ok: no conflicts, mismatches or poor channels")
+        return EXIT_ERROR if problems else EXIT_OK
+
+    return _with_map_client(args, run)
+
+
+def cmd_channels(args: argparse.Namespace) -> int:
+    """``mbregistry channels [--reports [--channel N] [--limit N]] [--json]``."""
+
+    def run(client: RegistryClient) -> int:
+        if args.reports:
+            data = client.channels_reports(channel=args.channel, limit=args.limit)
+            text = render_reports
+        else:
+            data = client.channels_scores()
+            text = render_scores
+        print(json.dumps(data, indent=2) if args.json else text(data))
+        return EXIT_OK
+
+    return _with_map_client(args, run)
 
 
 # ---------------------------------------------------------------------------
@@ -909,6 +987,12 @@ def assemble_registry(
 
     # Sprint 007, ticket 005: --no-peering skips this construction
     # entirely -- see this function's own no_peering docstring note.
+    channel_map = ChannelMap(
+        ChannelStore(store, host=host_name),
+        host=host_name,
+        is_owned=device_owner_check(store),
+    )
+    attach_watch(channel_map, eventbus.publish, host_name)
     peer_discovery: PeerDiscovery | None = None
     if not no_peering:
         peer_discovery = PeerDiscovery(
@@ -923,6 +1007,7 @@ def assemble_registry(
             zeroconf=zeroconf,
             zmq=zmq,
             eventbus=eventbus,
+            channel_map=channel_map,
         )
 
     def _event_callback(event_type: str, record: Any) -> None:
@@ -1014,6 +1099,8 @@ def assemble_registry(
         serial_factory=stream_serial_factory,
         eventbus=eventbus,
     )
+    api.channel_map = channel_map
+    remote_api.channel_map = channel_map
     return daemon, api, remote_api, peer_discovery
 
 
@@ -1073,6 +1160,7 @@ def assemble_names_api(
     port: int = DEFAULT_NAMES_API_PORT,
     name_set_callback: Any = None,
     name_clear_callback: Any = None,
+    channel_map: Any = None,
 ) -> NamesAPI:
     """Sprint 004 ticket 007: build the ``console_compat.names_api.
     NamesAPI`` that serves the ``GET/PUT/DELETE /names/<name>`` HTTP
@@ -1114,6 +1202,7 @@ def assemble_names_api(
         lock=lock,
         name_set_callback=name_set_callback,
         name_clear_callback=name_clear_callback,
+        channel_map=channel_map,
     )
 
 
@@ -1340,6 +1429,7 @@ def _run_registry(
         # reaching a nonexistent peering object.
         name_set_callback=peering.publish_name_set if peering is not None else None,
         name_clear_callback=peering.publish_name_clear if peering is not None else None,
+        channel_map=getattr(api, "channel_map", None),
     )
 
     api.start()
@@ -1896,6 +1986,35 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"api socket path (default {DEFAULT_SOCKET_PATH}, or ${_SOCKET_ENV_VAR})",
     )
     rescan_p.set_defaults(func=cmd_rescan)
+
+    socket_help = f"api socket path (default {DEFAULT_SOCKET_PATH}, or ${_SOCKET_ENV_VAR})"
+    map_p = sub.add_parser("map", help="show the channel map, or 'map check' it")
+    map_p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    map_p.add_argument("--socket", help=socket_help)
+    map_p.set_defaults(func=cmd_map)
+    map_sub = map_p.add_subparsers(dest="map_command")
+    map_check_p = map_sub.add_parser(
+        "check",
+        help="exit 1 on a conflict, a mismatch or a robot on a channel with 10%% loss or worse",
+    )
+    map_check_p.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS,
+        help="emit machine-readable JSON",
+    )
+    map_check_p.add_argument("--socket", default=argparse.SUPPRESS, help=socket_help)
+    map_check_p.set_defaults(func=cmd_map_check)
+
+    channels_p = sub.add_parser(
+        "channels", help="channel scores for the current network, or raw loss reports"
+    )
+    channels_p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    channels_p.add_argument("--socket", help=socket_help)
+    channels_p.add_argument(
+        "--reports", action="store_true", help="show raw loss reports, newest first"
+    )
+    channels_p.add_argument("--channel", type=int, help="with --reports: only this channel")
+    channels_p.add_argument("--limit", type=int, help="with --reports: at most this many")
+    channels_p.set_defaults(func=cmd_channels)
 
     #: `service run`'s flags live on a shared parent parser so the hidden,
     #: deprecated top-level `run` alias (below) accepts exactly the same

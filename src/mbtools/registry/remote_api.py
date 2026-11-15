@@ -178,7 +178,8 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from mbtools.common import CODE_INVALID_REQUEST, CODE_NOT_LOCKED, CODE_UNAUTHORIZED
-from mbtools.registry._api_base import _WATCH, BaseAPIServer, _error
+from mbtools.registry._api_base import _WatchSubscription, BaseAPIServer, _error
+from mbtools.registry.channelops import CHANNEL_OPS
 from mbtools.registry.eventbus import EventBus
 from mbtools.registry.flashlogic import flash_hex
 from mbtools.registry.locks import KIND_FLASH, HolderRef, LockManager
@@ -491,7 +492,7 @@ class RemoteAPIServer(BaseAPIServer):
         try:
             authenticated = self._auth_token is None
             stream_record: DeviceRecord | None = None
-            watch_requested = False
+            watch_sub: _WatchSubscription | None = None
             for raw_line in rfile:
                 line = raw_line.strip()
                 if not line:
@@ -504,13 +505,13 @@ class RemoteAPIServer(BaseAPIServer):
                 result = self._dispatch_line(
                     line, holder, acquired_uids, uploaded_hex_paths, wfile
                 )
-                if result is _WATCH:
+                if isinstance(result, _WatchSubscription):
                     # sprint 008 ticket 001: "watch" was accepted -- same
                     # "leaves ordinary request/response dispatch for the
                     # rest of this connection's life" handoff "stream"
                     # already uses, just to a JSON-lines event feed
                     # instead of the binary frame sub-protocol.
-                    watch_requested = True
+                    watch_sub = result
                     break
                 if result is not None:
                     stream_record = result
@@ -520,8 +521,8 @@ class RemoteAPIServer(BaseAPIServer):
                     # goes back to reading JSON lines from `rfile` after
                     # this, ever, on any exit path.
                     break
-            if watch_requested:
-                self._handle_watch(wfile)
+            if watch_sub is not None:
+                self._handle_watch(wfile, watch_sub)
             elif stream_record is not None:
                 self._handle_stream(conn, holder, acquired_uids, stream_record)
         except (ConnectionError, OSError):
@@ -589,7 +590,7 @@ class RemoteAPIServer(BaseAPIServer):
         ``stream`` (ticket 007) returns the resolved
         :class:`~mbtools.registry.store.DeviceRecord` to stream; a
         successfully-accepted ``watch`` (sprint 008 ticket 001) returns
-        the module-level :data:`_WATCH` sentinel. Either non-``None``
+        a :class:`~mbtools.registry._api_base._WatchSubscription`. Either non-``None``
         return tells the caller (:meth:`_handle_connection`) to stop
         reading further JSON lines and hand the connection to
         :meth:`_handle_stream`/:meth:`_handle_watch` respectively.
@@ -618,14 +619,14 @@ class RemoteAPIServer(BaseAPIServer):
             resp = self._op_send_hex(req, uploaded_hex_paths)
         elif op == "flash":
             resp = self._op_flash(req, holder, acquired_uids, uploaded_hex_paths, wfile)
+        elif op in CHANNEL_OPS:
+            resp = self._op_channel(op, req)
         elif op == "stream":
             resp, record = self._op_stream_precheck(req, holder)
             self._write(wfile, resp)
             return record
         elif op == "watch":
-            resp = self._op_watch()
-            self._write(wfile, resp)
-            return _WATCH
+            return self._op_watch(wfile)
         else:
             resp = _error(CODE_INVALID_REQUEST, f"unknown op {op!r}")
         self._write(wfile, resp)

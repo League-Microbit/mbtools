@@ -108,6 +108,7 @@ __all__ = [
     "InvalidRequestError",
     "DeviceNotFoundError",
     "DeviceLockedError",
+    "ChannelMapClientError",
     "SOCKET_ENV_VAR",
     "DEFAULT_SOCKET_PATH",
     "resolve_socket_path",
@@ -293,6 +294,24 @@ class DeviceLockedError(RegistryClientError):
         self.holder = holder
 
 
+class ChannelMapClientError(RegistryClientError):
+    """A channel map refusal. ``code`` is one of ``not_owner``,
+    ``no_channel``, ``held``, ``claimed``, ``recent``, ``claim_expired``,
+    ``unknown_claim``, ``channel_out_of_range`` or ``no_channel_map``;
+    ``holder`` names the robot in the way, when the response has one.
+    """
+
+    def __init__(self, code: str, message: str, holder: str | None = None) -> None:
+        super().__init__(code, message)
+        self.holder = holder
+
+
+CHANNEL_MAP_CODES = frozenset({
+    "not_owner", "no_channel", "held", "claimed", "recent", "claim_expired",
+    "unknown_claim", "channel_out_of_range", "no_channel_map",
+})
+
+
 _ERROR_CLASSES: dict[str, type[RegistryClientError]] = {
     CODE_NOT_FOUND: DeviceNotFoundError,
     CODE_INVALID_REQUEST: InvalidRequestError,
@@ -306,6 +325,8 @@ def _raise_for_error(resp: dict[str, Any]) -> None:
     message = resp.get("error") or "unknown error"
     if code == CODE_LOCKED:
         raise DeviceLockedError(code, message, resp.get("holder"))
+    if code in CHANNEL_MAP_CODES:
+        raise ChannelMapClientError(code, message, resp.get("holder"))
     error_cls = _ERROR_CLASSES.get(code, RegistryClientError)
     raise error_cls(code, message)
 
@@ -315,7 +336,101 @@ def _raise_for_error(resp: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
-class RegistryClient:
+class ChannelMapOps:
+    """Channel map operations; needs ``_request`` from the client class."""
+
+    def channels_report(
+        self,
+        channel: int,
+        loss_pct: float,
+        polls_sent: int,
+        polls_lost: int,
+        window_s: float,
+        measured_at: float | None = None,
+        robot: str | None = None,
+        relay: str | None = None,
+        network_mac: str | None = None,
+        network_label: str | None = None,
+        report_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Submit a loss measurement; returns the stored report."""
+        payload: dict[str, Any] = {
+            "op": "channels_report", "channel": channel, "loss_pct": loss_pct,
+            "polls_sent": polls_sent, "polls_lost": polls_lost,
+            "window_s": window_s,
+        }
+        for key, value in (
+            ("measured_at", measured_at), ("robot", robot), ("relay", relay),
+            ("network_mac", network_mac), ("network_label", network_label),
+            ("report_id", report_id),
+        ):
+            if value is not None:
+                payload[key] = value
+        return dict(self._request(payload)["report"])
+
+    def channels_scores(self, network_mac: str | None = None) -> list[dict[str, Any]]:
+        """One score row per assignable channel; omitted network is the current one."""
+        payload: dict[str, Any] = {"op": "channels_scores"}
+        if network_mac is not None:
+            payload["network_mac"] = network_mac
+        return list(self._request(payload)["scores"])
+
+    def channels_reports(
+        self,
+        network_mac: str | None = None,
+        channel: int | None = None,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Stored reports, newest first; omitted arguments do not filter."""
+        payload: dict[str, Any] = {"op": "channels_reports"}
+        for key, value in (
+            ("network_mac", network_mac), ("channel", channel), ("limit", limit),
+        ):
+            if value is not None:
+                payload[key] = value
+        return list(self._request(payload)["reports"])
+
+    def map_seen(
+        self, name: str, channel: int, seen_at: float | None = None
+    ) -> dict[str, Any]:
+        """Record that ``name`` was heard on ``channel``; returns its row."""
+        payload: dict[str, Any] = {"op": "map_seen", "name": name, "channel": channel}
+        if seen_at is not None:
+            payload["seen_at"] = seen_at
+        return dict(self._request(payload)["row"])
+
+    def map_list(self) -> list[dict[str, Any]]:
+        """Every row, each with ``conflict`` and ``mismatch``."""
+        return list(self._request({"op": "map_list"})["rows"])
+
+    def map_free(self) -> list[int]:
+        """Free channels in picking order."""
+        return list(self._request({"op": "map_free"})["channels"])
+
+    def map_reserve(self, name: str, channel: int | None = None) -> dict[str, Any]:
+        """Claim a channel; returns ``{"claim_id", "channel", "displaces"}``."""
+        payload: dict[str, Any] = {"op": "map_reserve", "name": name}
+        if channel is not None:
+            payload["channel"] = channel
+        resp = self._request(payload)
+        return {k: resp[k] for k in ("claim_id", "channel", "displaces")}
+
+    def map_commit(self, claim_id: str) -> dict[str, Any]:
+        """Write the claimed row; returns it."""
+        return dict(self._request({"op": "map_commit", "claim_id": claim_id})["row"])
+
+    def map_release(self, claim_id: str) -> bool:
+        """Drop a claim; False when it was not a live claim of this registry."""
+        return bool(
+            self._request({"op": "map_release", "claim_id": claim_id})["released"]
+        )
+
+    def map_clear(self, name: str) -> dict[str, Any]:
+        """Give ``name`` no channel; returns its ``none`` row."""
+        return dict(self._request({"op": "map_clear", "name": name})["row"])
+
+
+class RegistryClient(ChannelMapOps):
     """A typed client for the registry's Unix-socket wire protocol.
 
     One instance is one client session (see the module docstring): the
