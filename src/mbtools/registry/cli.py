@@ -1085,6 +1085,7 @@ def assemble_names_api(
     port: int = DEFAULT_NAMES_API_PORT,
     name_set_callback: Any = None,
     name_clear_callback: Any = None,
+    channel_map: Any = None,
 ) -> NamesAPI:
     """Sprint 004 ticket 007: build the ``console_compat.names_api.
     NamesAPI`` that serves the ``GET/PUT/DELETE /names/<name>`` HTTP
@@ -1126,6 +1127,7 @@ def assemble_names_api(
         lock=lock,
         name_set_callback=name_set_callback,
         name_clear_callback=name_clear_callback,
+        channel_map=channel_map,
     )
 
 
@@ -1352,6 +1354,7 @@ def _run_registry(
         # reaching a nonexistent peering object.
         name_set_callback=peering.publish_name_set if peering is not None else None,
         name_clear_callback=peering.publish_name_clear if peering is not None else None,
+        channel_map=getattr(api, "channel_map", None),
     )
 
     api.start()

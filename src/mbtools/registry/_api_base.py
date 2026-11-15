@@ -802,7 +802,18 @@ class BaseAPIServer:
                 entry = self._store.get_name(str(name))
             except ValueError as exc:
                 return _error(CODE_INVALID_REQUEST, str(exc))
-            return {"ok": True, "entry": _entry_dict(entry) if entry is not None else None}
+            return {"ok": True, "entry": self._reserved_entry(str(name), entry)}
+
+    def _reserved_entry(self, name: str, entry: Entry | None) -> dict[str, Any] | None:
+        link = self.channel_map.reserved_link(name) if self.channel_map is not None else None
+        if link is None:
+            return _entry_dict(entry) if entry is not None else None
+        channel, group, set_at = link
+        base = _entry_dict(entry) if entry is not None else {
+            "name": name, "updated": set_at, "conflict": [], "channel_conflict": [],
+        }
+        base.update(channel=channel, group=group, source="registry")
+        return base
 
     def _op_names_set(self, req: dict[str, Any]) -> dict[str, Any]:
         """``names_set(name, channel, group)``: explicit assignment
@@ -857,7 +868,15 @@ class BaseAPIServer:
         """
         with self._lock:
             entries = self._store.listing()
-        return {"ok": True, "entries": [_entry_dict(e) for e in entries]}
+        out = [self._reserved_entry(e.name, e) for e in entries]
+        if self.channel_map is not None:
+            known = {e.name for e in entries}
+            for row in self.channel_map.store.map_rows():
+                if row["name"] not in known:
+                    extra = self._reserved_entry(row["name"], None)
+                    if extra is not None and extra["source"] == "registry":
+                        out.append(extra)
+        return {"ok": True, "entries": out}
 
     channel_map: "ChannelMap | None" = None
 

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from mbtools.registry import netident
+from mbtools.relay.naming import name_to_radio
 from mbtools.registry.store import STATE_CONNECTED
 from mbtools.registry.channelstore import (
     KIND_DEFAULT,
@@ -187,6 +188,17 @@ class ChannelMap:
 
     def now(self) -> float:
         return self.store.now()
+
+    def reserved_link(self, name: str) -> tuple[int, int, float] | None:
+        """(channel, group, set_at) for a robot holding a reserved row, else None."""
+        row = self.store.get_row(name)
+        if row is None or row["kind"] != KIND_RESERVED:
+            return None
+        try:
+            group = name_to_radio(name)[1]
+        except ValueError:
+            return None
+        return row["channel"], group, row["set_at"] or row["version_ts"] or 0.0
 
     def publish(self, event_type: str, payload: dict[str, Any]) -> None:
         if self.publisher is not None:
