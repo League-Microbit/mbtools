@@ -245,6 +245,42 @@ SOURCE_DERIVED = "derived"
 SOURCE_REGISTRY = "registry"
 
 
+_CHANNEL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS channel_map (
+    name          TEXT PRIMARY KEY,
+    channel       INTEGER,
+    kind          TEXT NOT NULL,
+    owner_host    TEXT,
+    set_at        REAL,
+    last_seen     REAL NOT NULL,
+    seen_channel  INTEGER,
+    version_ts    REAL NOT NULL,
+    version_host  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channel_report (
+    report_id      TEXT PRIMARY KEY,
+    network_mac    TEXT NOT NULL,
+    network_label  TEXT,
+    channel        INTEGER NOT NULL,
+    loss_pct       REAL NOT NULL,
+    polls_sent     INTEGER NOT NULL,
+    polls_lost     INTEGER NOT NULL,
+    window_s       REAL NOT NULL,
+    robot          TEXT,
+    relay          TEXT,
+    reporter_host  TEXT NOT NULL,
+    measured_at    REAL NOT NULL,
+    received_at    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS channel_report_recent
+    ON channel_report (network_mac, channel, measured_at DESC);
+CREATE TABLE IF NOT EXISTS channel_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
 def format_vid_pid(vid: int, pid: int) -> str:
     """Format a USB (vid, pid) pair the way the ``device.vid_pid`` column
     stores it -- lowercase 4-digit hex, colon-separated (``"0d28:0204"``).
@@ -603,6 +639,11 @@ class Store:
         # CREATE TABLE IF NOT EXISTS path as _PEER_SCHEMA above -- no
         # per-column migration needed.
         self._conn.execute(_NAME_REGISTRY_SCHEMA)
+        self._conn.executescript(_CHANNEL_SCHEMA)
+
+    def shared_connection(self) -> tuple[sqlite3.Connection, threading.RLock]:
+        """The connection and lock, for sibling modules that own other tables."""
+        return self._conn, self._lock
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""
