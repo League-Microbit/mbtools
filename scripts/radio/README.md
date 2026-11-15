@@ -14,10 +14,9 @@ looks each name up, and locks the relay through the owning registry's remote API
 (port 7440). A name the registry does not know is skipped with a message such as
 `gitev: cannot open: not in the registry`.
 
-The default board names are in `radiolab.NAMES`. On a host whose registry daemon
-runs as a system service, point the scripts at its socket:
-
-    export MBREGISTRY_SOCKET=/run/mbregistry/api.sock
+The default board names are in `radiolab.NAMES`. The local registry socket is
+found the way `mbregistry` finds it (this user's daemon, then the system
+daemon); set `MBREGISTRY_SOCKET` to use another.
 
 ## Scripts
 
@@ -48,7 +47,7 @@ The relays must not be in use: a locked relay fails to open and is skipped.
 
 `mapdrive.py` drives the registry's channel map operations from the command line.
 Without `--host` it uses the local registry socket (`--socket` or
-`MBREGISTRY_SOCKET` to pick one); with `--host HOST[:PORT]` it uses that
+`MBREGISTRY_SOCKET` to pick another); with `--host HOST[:PORT]` it uses that
 registry's remote API (`--token` or `MBREGISTRY_TOKEN` if it has one).
 
     /opt/mbtools/bin/python mapdrive.py import-sweep sweep-pugit.json

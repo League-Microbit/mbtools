@@ -9,7 +9,7 @@ import re
 import threading
 import time
 
-from mbtools.registry.client import RegistryClient, resolve_socket_path
+from mbtools.registry.client import RegistryClient, find_local_api_address
 from mbtools.registry.remote_client import DEFAULT_REMOTE_PORT, RemoteRegistryClient
 
 NAMES = ["pugit", "gipeg", "gopiv", "gapit", "vevav", "gitev", "vitut", "togov"]
@@ -21,7 +21,7 @@ def directory() -> dict[str, tuple[str, int, str]]:
     """Board name -> (remote API host, port, uid), from the local registry's list."""
     global _directory
     if _directory is None:
-        with RegistryClient(resolve_socket_path(None)) as local:
+        with RegistryClient(find_local_api_address(None)) as local:
             devices = local.list()
         found: dict[str, tuple[str, int, str]] = {}
         for d in devices:

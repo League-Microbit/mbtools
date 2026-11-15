@@ -19,7 +19,7 @@ from mbtools.registry.client import (
     RegistryClient,
     RegistryClientError,
     RegistryUnavailable,
-    resolve_socket_path,
+    find_local_api_address,
 )
 from mbtools.registry.remote_client import DEFAULT_REMOTE_PORT, RemoteRegistryClient
 
@@ -98,7 +98,7 @@ def make_client(args: argparse.Namespace) -> Any:
         if not sep or not port.isdigit():
             host, port = args.host, str(DEFAULT_REMOTE_PORT)
         return RemoteRegistryClient(host, int(port), auth_token=args.token)
-    return RegistryClient(resolve_socket_path(args.socket))
+    return RegistryClient(find_local_api_address(args.socket))
 
 
 def sweep_reports(path: str, args: argparse.Namespace) -> list[dict[str, Any]]:
