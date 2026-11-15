@@ -697,7 +697,7 @@ row, and answers it. Errors: `not_owner`, `invalid_request`, `no_channel_map`.
 ```
 
 ```json answer clear
-{"ok": true, "row": {"name": "gopiv", "channel": null, "kind": "none", "owner_host": null, "set_at": 1000031.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000031.0, "version_host": "alpha"}}
+{"ok": true, "row": {"name": "gopiv", "channel": null, "kind": "none", "owner_host": null, "set_at": 1000031.0, "last_seen": 1000000.0, "seen_channel": null, "version_ts": 1000031.0, "version_host": "alpha"}}
 ```
 
 ### 10.8 `map_list`
@@ -710,8 +710,12 @@ Every row, sorted by name, each with two more fields. No arguments.
   its own, or when a `none` row has a `seen_channel` (a robot heard that has no
   assigned channel).
 
-A commit forgets the old `seen_channel`, so a robot just committed to a new
-channel shows no mismatch until it is next heard on some other channel. A
+A commit sets `last_seen` to now (the caller has just talked to the robot) and
+forgets the old `seen_channel`, so a robot just committed to a new channel shows
+no mismatch, and a fresh age, until it is next heard on some other channel. A
+clear or displacement also forgets `seen_channel`, so a cleared robot shows no
+mismatch; a later `map_seen` on a channel that is not its name-derived one raises
+it again, and one on the derived channel turns the row into `default`. A
 `default` row never shows a mismatch, whatever channel it was heard on.
 
 ```json request list
@@ -893,8 +897,11 @@ and `map_seen` can go to any registry.
   map check` show; nothing resolves it automatically.
 - Unmeasured channels are "unknown", not bad. They rank above channels scoring 5%
   or worse.
-- A commit clears `seen_channel`: a newly committed robot shows no `mismatch`
-  until it is heard again, and a later `map_seen` on another channel raises it.
+- A commit sets `last_seen` to now and clears `seen_channel`: a newly committed
+  robot shows a fresh age and no `mismatch` until it is heard again, and a later
+  `map_seen` on another channel raises it. It also cannot be displaced for a day.
+- A clear or displacement writes the `none` row with `seen_channel` NULL (the
+  `last_seen` stays), so a cleared robot shows no `mismatch`.
 - A robot with a `default` row that is heard on some other channel keeps its
   `default` row and its channel; only `last_seen` and `seen_channel` move.
 - `map_release` of a claim that is gone answers `released: false`, not an error.

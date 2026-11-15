@@ -221,7 +221,7 @@ class ChannelStore:
 
     def _write(
         self, name: str, channel: int | None, kind: str, owner: str | None,
-        ts: float | None = None, forget_seen: bool = False,
+        ts: float | None = None, forget_seen: bool = False, touch: bool = False,
     ) -> dict[str, Any]:
         old = self.get_row(name)
         now = self._clock()
@@ -231,7 +231,7 @@ class ChannelStore:
             "kind": kind,
             "owner_host": owner,
             "set_at": now,
-            "last_seen": old["last_seen"] if old else now,
+            "last_seen": now if touch or not old else old["last_seen"],
             "seen_channel": None if forget_seen or not old else old["seen_channel"],
             "version_ts": ts if ts is not None else self._next_version(old),
             "version_host": self.host,
@@ -246,15 +246,15 @@ class ChannelStore:
     ) -> list[dict[str, Any]]:
         """Write the reserved row (and a tombstone for ``displaces``)."""
         with self._lock:
-            rows = [self._write(name, channel, KIND_RESERVED, self.host, forget_seen=True)]
+            rows = [self._write(name, channel, KIND_RESERVED, self.host, forget_seen=True, touch=True)]
             if displaces and displaces != name:
-                rows.append(self._write(displaces, None, KIND_NONE, None))
+                rows.append(self._write(displaces, None, KIND_NONE, None, forget_seen=True))
             self._conn.commit()
             return rows
 
     def clear_row(self, name: str) -> dict[str, Any]:
         with self._lock:
-            row = self._write(name, None, KIND_NONE, None)
+            row = self._write(name, None, KIND_NONE, None, forget_seen=True)
             self._conn.commit()
             return row
 

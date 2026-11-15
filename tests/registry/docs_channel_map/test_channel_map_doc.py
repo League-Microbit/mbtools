@@ -179,7 +179,7 @@ def demo(tmp_path, clock):
     alpha.seen("gopiv", 12, clock.t - 1)
     granted = alpha.reserve("gopiv", 63)
     alpha.commit(granted["claim_id"])
-    alpha.seen("gopiv", 12, clock.t)
+    alpha.seen("gopiv", 12, clock.t + 1)
     granted = alpha.reserve("vevov", 64)
     alpha.release(granted["claim_id"])
     return alpha, sent, report
@@ -224,7 +224,7 @@ def test_txt_record(nodes, clock):
 
 def test_cli_samples(tmp_path, clock):
     alpha, _, _ = demo(tmp_path, clock)
-    now = clock.t + 7200
+    now = clock.t + 7201
     samples = {k: v[1] for k, v in by_kind("cli").items() if v}
     rows = alpha.store.marked_rows()
     assert samples["map"].rstrip("\n") == render.render_map(rows, now=now)

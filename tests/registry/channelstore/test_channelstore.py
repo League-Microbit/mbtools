@@ -193,10 +193,36 @@ def test_commit_forgets_old_seen_channel_and_later_seen_mismatches(cs, clock):
     clock.t = 200.0
     cs.commit_row(NAME, 70)
     row = cs.get_row(NAME)
-    assert (row["channel"], row["seen_channel"], row["last_seen"]) == (70, None, 100.0)
+    assert (row["channel"], row["seen_channel"], row["last_seen"]) == (70, None, 200.0)
     assert not any(r["mismatch"] for r in cs.marked_rows())
-    cs.map_seen(NAME, 12, 300.0)
+    cs.map_seen(NAME, 40, 300.0)
     assert [r["mismatch"] for r in cs.marked_rows()] == [True]
+
+
+def test_clear_and_displace_forget_seen_channel(cs, clock):
+    cs.map_seen(NAME, 12, 100.0)
+    cs.map_seen("old", 13, 100.0)
+    clock.t = 200.0
+    cleared = cs.clear_row(NAME)
+    assert (cleared["kind"], cleared["seen_channel"], cleared["last_seen"]) == ("none", None, 100.0)
+    assert cs.displace("old")["seen_channel"] is None
+    assert not any(r["mismatch"] for r in cs.marked_rows())
+    cs.map_seen(NAME, 40, 300.0)
+    assert {r["name"]: r["mismatch"] for r in cs.marked_rows()}[NAME] is True
+
+
+def test_seen_on_derived_channel_after_clear_makes_default(cs, clock):
+    cs.commit_row(NAME, 70)
+    cs.clear_row(NAME)
+    cs.map_seen(NAME, 12, clock.t + 5)
+    r = cs.get_row(NAME)
+    assert (r["kind"], r["channel"]) == ("default", 12)
+
+
+def test_commit_sets_last_seen_to_now(cs, clock):
+    cs.map_seen(NAME, 12, 100.0)
+    clock.t = 5000.0
+    assert cs.commit_row(NAME, 70)[0]["last_seen"] == 5000.0
 
 
 def test_new_version_always_newer(cs, clock):
