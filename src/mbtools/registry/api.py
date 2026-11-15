@@ -152,6 +152,7 @@ from mbtools.registry.virtual import (
     is_virtual,
     validate_registration,
 )
+from mbtools.registry.channelops import CHANNEL_OPS
 from mbtools.registry.eventbus import EventBus
 from mbtools.registry.flash import FlashOp, HexValidationError
 from mbtools.registry.locks import KIND_FLASH, HolderRef, LockManager
@@ -798,6 +799,8 @@ class RegistryAPIServer(BaseAPIServer):
             resp = self._op_names_clear(req)
         elif op == "names_list":
             resp = self._op_names_list(req)
+        elif op in CHANNEL_OPS:
+            resp = self._op_channel(op, req)
         elif op == "stream":
             resp, record = self._op_stream_precheck(req, holder)
             self._write(wfile, resp)

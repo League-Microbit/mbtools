@@ -68,6 +68,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from mbtools.registry.client import (
+    ChannelMapClientError,
+    ChannelMapOps,
     DeviceLockedError,
     DeviceNotFoundError,
     InvalidRequestError,
@@ -100,6 +102,7 @@ __all__ = [
     "InvalidRequestError",
     "DeviceNotFoundError",
     "DeviceLockedError",
+    "ChannelMapClientError",
 ]
 
 
@@ -244,7 +247,7 @@ class RemoteStream:
             raise RegistryUnavailable(f"remote stream framing error: {exc}") from exc
 
 
-class RemoteRegistryClient:
+class RemoteRegistryClient(ChannelMapOps):
     """A typed client for ``registry.remote_api``'s TCP wire protocol —
     see the module docstring.
 

@@ -98,6 +98,8 @@ from mbtools.common import (
     CODE_NOT_FOUND,
     CODE_NOT_LOCKED,
 )
+from mbtools.registry import channelops
+from mbtools.registry.channelmap import ChannelMap
 from mbtools.registry.eventbus import EventBus
 from mbtools.registry.locks import (
     KIND_FLASH,
@@ -856,6 +858,11 @@ class BaseAPIServer:
         with self._lock:
             entries = self._store.listing()
         return {"ok": True, "entries": [_entry_dict(e) for e in entries]}
+
+    channel_map: "ChannelMap | None" = None
+
+    def _op_channel(self, op: str, req: dict[str, Any]) -> dict[str, Any]:
+        return channelops.handle(self.channel_map, op, req)
 
     # -- stream sub-protocol (sprint 003 ticket 007; relocated here
     # sprint 008 ticket 004 -- see the module docstring's "The framed

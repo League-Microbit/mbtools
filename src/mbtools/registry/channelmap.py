@@ -560,6 +560,7 @@ class ChannelMap:
         self.drop_claim(claim_id)
         for row in rows:
             self.publish_row(row)
+            self._tell(row)
         self.notify_changed()
         return rows[0]
 
@@ -577,5 +578,24 @@ class ChannelMap:
             raise NotOwner(f"{name} is not attached to this host")
         row = self.store.clear_row(name)
         self.publish_row(row)
+        self._tell(row)
+        self.notify_changed()
+        return row
+
+    def add_report(self, report: dict[str, Any]) -> bool:
+        """Store and publish a report; False for a duplicate, ValueError when invalid."""
+        stored = self.store.store_report(report)
+        if stored:
+            self.publish_report(report)
+            self.notify_changed()
+        return stored
+
+    def seen(self, name: str, channel: int, seen_at: float) -> dict[str, Any]:
+        before = self.store.get_row(name)
+        row = self.store.map_seen(name, channel, seen_at)
+        self.publish_seen(name, channel, seen_at)
+        keys = ("channel", "kind", "seen_channel")
+        if before is None or any(before[k] != row[k] for k in keys):
+            self._tell(row)
         self.notify_changed()
         return row

@@ -131,6 +131,7 @@ from mbtools.registry.service_windows import (
     run_as_windows_service,
 )
 from mbtools.registry.channelmap import ChannelMap, device_owner_check
+from mbtools.registry.channelops import attach_watch
 from mbtools.registry.channelstore import ChannelStore
 from mbtools.registry.store import DEFAULT_DB_PATH, Store
 from mbtools.registry.usbwatch import PollingPortWatcher, PortWatcher
@@ -916,6 +917,7 @@ def assemble_registry(
         host=host_name,
         is_owned=device_owner_check(store),
     )
+    attach_watch(channel_map, eventbus.publish, host_name)
     peer_discovery: PeerDiscovery | None = None
     if not no_peering:
         peer_discovery = PeerDiscovery(

@@ -179,6 +179,7 @@ from uuid import uuid4
 
 from mbtools.common import CODE_INVALID_REQUEST, CODE_NOT_LOCKED, CODE_UNAUTHORIZED
 from mbtools.registry._api_base import _WATCH, BaseAPIServer, _error
+from mbtools.registry.channelops import CHANNEL_OPS
 from mbtools.registry.eventbus import EventBus
 from mbtools.registry.flashlogic import flash_hex
 from mbtools.registry.locks import KIND_FLASH, HolderRef, LockManager
@@ -618,6 +619,8 @@ class RemoteAPIServer(BaseAPIServer):
             resp = self._op_send_hex(req, uploaded_hex_paths)
         elif op == "flash":
             resp = self._op_flash(req, holder, acquired_uids, uploaded_hex_paths, wfile)
+        elif op in CHANNEL_OPS:
+            resp = self._op_channel(op, req)
         elif op == "stream":
             resp, record = self._op_stream_precheck(req, holder)
             self._write(wfile, resp)
