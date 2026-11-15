@@ -166,6 +166,23 @@ def test_no_reprobe_while_attached_across_multiple_cycles(store):
     assert store.get(UID).state == STATE_CONNECTED
 
 
+def test_known_uid_back_on_another_port_after_restart_refreshes_the_port(store):
+    first = _make_daemon(
+        FakeUSBSource([[_port_info(port="/dev/ttyACM3")]]), store, _ProbeScript([ANNOUNCEMENT])
+    )
+    first.run_once()
+    assert store.get(UID).port == "/dev/ttyACM3"
+
+    script = _ProbeScript([ANNOUNCEMENT])
+    restarted = _make_daemon(FakeUSBSource([[_port_info(port="/dev/ttyACM0")]]), store, script)
+    restarted.run_once()
+
+    record = store.get(UID)
+    assert record.port == "/dev/ttyACM0"
+    assert record.state == STATE_CONNECTED
+    assert script.calls == 0
+
+
 # ---------------------------------------------------------------------------
 # detach releases lock and marks disconnected
 # ---------------------------------------------------------------------------
