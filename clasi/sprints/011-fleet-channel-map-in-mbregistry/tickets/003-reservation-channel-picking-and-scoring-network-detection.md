@@ -1,9 +1,12 @@
 ---
 id: '003'
 title: Reservation, channel picking and scoring, network detection
-status: open
-use-cases: [SUC-002, SUC-003]
-depends-on: ['002']
+status: in-progress
+use-cases:
+- SUC-002
+- SUC-003
+depends-on:
+- '002'
 github-issue: ''
 issue: fleet-channel-map.md
 completes_issue: false

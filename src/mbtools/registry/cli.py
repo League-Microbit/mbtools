@@ -130,6 +130,8 @@ from mbtools.registry.service_windows import (
     cmd_install_service_windows,
     run_as_windows_service,
 )
+from mbtools.registry.channelmap import ChannelMap, device_owner_check
+from mbtools.registry.channelstore import ChannelStore
 from mbtools.registry.store import DEFAULT_DB_PATH, Store
 from mbtools.registry.usbwatch import PollingPortWatcher, PortWatcher
 
@@ -909,6 +911,11 @@ def assemble_registry(
 
     # Sprint 007, ticket 005: --no-peering skips this construction
     # entirely -- see this function's own no_peering docstring note.
+    channel_map = ChannelMap(
+        ChannelStore(store, host=host_name),
+        host=host_name,
+        is_owned=device_owner_check(store),
+    )
     peer_discovery: PeerDiscovery | None = None
     if not no_peering:
         peer_discovery = PeerDiscovery(
@@ -923,6 +930,7 @@ def assemble_registry(
             zeroconf=zeroconf,
             zmq=zmq,
             eventbus=eventbus,
+            channel_map=channel_map,
         )
 
     def _event_callback(event_type: str, record: Any) -> None:
@@ -1014,6 +1022,8 @@ def assemble_registry(
         serial_factory=stream_serial_factory,
         eventbus=eventbus,
     )
+    api.channel_map = channel_map
+    remote_api.channel_map = channel_map
     return daemon, api, remote_api, peer_discovery
 
 
