@@ -1,9 +1,13 @@
 ---
 id: '007'
 title: mapdrive.py driver, harness clean-up and scripts/radio README
-status: open
-use-cases: [SUC-001, SUC-002, SUC-003]
-depends-on: ['006']
+status: done
+use-cases:
+- SUC-001
+- SUC-002
+- SUC-003
+depends-on:
+- '006'
 github-issue: ''
 issue: fleet-channel-map.md
 completes_issue: false
@@ -20,11 +24,11 @@ See `sprint.md` Architecture and `clasi/issues/fleet-channel-map.md`.
 
 ## Acceptance Criteria
 
-- [ ] `scripts/radio/mapdrive.py` calls the client operations directly (report, seen, free, reserve, commit, release, clear, list) with subcommands and `--json`, usable against local and remote registries, and can submit `sweep.py` results as reports.
-- [ ] `radiolab.py` and the other harness scripts carry no hard-coded IP addresses (hosts come from arguments, environment or a git-ignored config); a test greps `scripts/radio/` for IPv4 literals and fails on any.
-- [ ] `scripts/radio/README.md`: how to run the harness and submit its results as reports.
-- [ ] `scripts/radio/` is committed; `captures/` stays untracked and ignored.
-- [ ] Full test suite passes (`uv run pytest`).
+- [x] `scripts/radio/mapdrive.py` calls the client operations directly (report, seen, free, reserve, commit, release, clear, list) with subcommands and `--json`, usable against local and remote registries, and can submit `sweep.py` results as reports.
+- [x] `radiolab.py` and the other harness scripts carry no hard-coded IP addresses (hosts come from arguments, environment or a git-ignored config); a test greps `scripts/radio/` for IPv4 literals and fails on any.
+- [x] `scripts/radio/README.md`: how to run the harness and submit its results as reports.
+- [x] `scripts/radio/` is committed; `captures/` stays untracked and ignored.
+- [x] Full test suite passes (`uv run pytest`).
 
 ## Implementation Plan
 
