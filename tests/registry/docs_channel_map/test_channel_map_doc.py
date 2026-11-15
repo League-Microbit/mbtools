@@ -176,9 +176,10 @@ def demo(tmp_path, clock):
         "reporter_host": "alpha", "measured_at": clock.t,
     }
     alpha.add_report(report)
-    alpha.seen("gopiv", 12, clock.t)
+    alpha.seen("gopiv", 12, clock.t - 1)
     granted = alpha.reserve("gopiv", 63)
     alpha.commit(granted["claim_id"])
+    alpha.seen("gopiv", 12, clock.t)
     granted = alpha.reserve("vevov", 64)
     alpha.release(granted["claim_id"])
     return alpha, sent, report

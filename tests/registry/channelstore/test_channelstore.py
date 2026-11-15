@@ -188,6 +188,17 @@ def test_commit_row_and_displace(cs, clock):
     assert cs.occupied_channels() == {70: [NAME]}
 
 
+def test_commit_forgets_old_seen_channel_and_later_seen_mismatches(cs, clock):
+    cs.map_seen(NAME, 12, 100.0)
+    clock.t = 200.0
+    cs.commit_row(NAME, 70)
+    row = cs.get_row(NAME)
+    assert (row["channel"], row["seen_channel"], row["last_seen"]) == (70, None, 100.0)
+    assert not any(r["mismatch"] for r in cs.marked_rows())
+    cs.map_seen(NAME, 12, 300.0)
+    assert [r["mismatch"] for r in cs.marked_rows()] == [True]
+
+
 def test_new_version_always_newer(cs, clock):
     cs.map_row(row(NAME, 70, "reserved", clock.t + 1000, host="host-z"))
     r = cs.clear_row(NAME)

@@ -642,7 +642,7 @@ displaced robot gets a `none` row. Errors: `unknown_claim`, `claim_expired`,
 ```
 
 ```json answer commit
-{"ok": true, "row": {"name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000000.000001, "version_host": "alpha"}}
+{"ok": true, "row": {"name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": null, "version_ts": 1000000.000001, "version_host": "alpha"}}
 ```
 
 `map_release(claim_id)` drops one of this registry's own claims. `released` is
@@ -710,15 +710,16 @@ Every row, sorted by name, each with two more fields. No arguments.
   its own, or when a `none` row has a `seen_channel` (a robot heard that has no
   assigned channel).
 
-A robot just committed to a new channel shows a mismatch until it is heard on
-it. A `default` row never shows a mismatch, whatever channel it was heard on.
+A commit forgets the old `seen_channel`, so a robot just committed to a new
+channel shows no mismatch until it is next heard on some other channel. A
+`default` row never shows a mismatch, whatever channel it was heard on.
 
 ```json request list
 {"op": "map_list"}
 ```
 
 ```json answer list
-{"ok": true, "rows": [{"name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000000.000001, "version_host": "alpha", "conflict": false, "mismatch": true}]}
+{"ok": true, "rows": [{"name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": null, "version_ts": 1000000.000001, "version_host": "alpha", "conflict": false, "mismatch": false}]}
 ```
 
 ### 10.9 A registry without the map
@@ -892,7 +893,8 @@ and `map_seen` can go to any registry.
   map check` show; nothing resolves it automatically.
 - Unmeasured channels are "unknown", not bad. They rank above channels scoring 5%
   or worse.
-- A newly committed robot shows `mismatch` until it is heard on its new channel.
+- A commit clears `seen_channel`: a newly committed robot shows no `mismatch`
+  until it is heard again, and a later `map_seen` on another channel raises it.
 - A robot with a `default` row that is heard on some other channel keeps its
   `default` row and its channel; only `last_seen` and `seen_channel` move.
 - `map_release` of a claim that is gone answers `released: false`, not an error.
