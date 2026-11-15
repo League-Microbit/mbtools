@@ -176,10 +176,17 @@ def open_boards(names: list[str], reset: bool = True) -> dict[str, Board]:
             print(f"!! {n}: cannot open: {exc}")
             continue
         if reset:
-            m = b.reset()
+            try:
+                m = b.reset()
+            except Exception as exc:
+                print(f"!! {n}: stream failed: {exc}")
+                m = None
             if not m:
                 print(f"!! {n}: no banner after break")
-                b.close()
+                try:
+                    b.close()
+                except Exception:
+                    pass
                 continue
         boards[n] = b
     return boards
