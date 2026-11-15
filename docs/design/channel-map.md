@@ -761,8 +761,8 @@ the row with `conflict` and `mismatch` and the envelope fields `"type":
 The event fires when a row is created, when its `channel`, `kind` or
 `seen_channel` changes, and on every commit or clear. It does **not** fire for a
 bare `last_seen` refresh (a robot heard again on the same channel). Loss reports
-do not fire it. A client that wants a point-in-time view calls `map_list` first,
-then watches.
+do not fire it. An event published after the acknowledgement is received is never missed. A
+client that wants a point-in-time view calls `map_list` first, then watches.
 
 ## 11. Existing name lookups follow reservations
 

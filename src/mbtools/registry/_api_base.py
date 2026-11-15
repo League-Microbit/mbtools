@@ -146,14 +146,12 @@ __all__ = ["BaseAPIServer", "EVENT_DEVICE_REMOVED", "EVENT_PEER_REMOVED"]
 
 logger = logging.getLogger(__name__)
 
-#: Sentinel ``_dispatch_line`` return value (both ``api.py`` and
-#: ``remote_api.py``) for a successfully-accepted ``watch`` -- distinct
-#: from ``None`` (every ordinary op) and from a real ``DeviceRecord`` (a
-#: successfully-accepted ``stream``), so the caller (``_handle_connection``)
-#: can tell the three apart and hand the connection to the right handler.
-#: Relocated here from ``remote_api.py`` (ticket 004) so both concrete
-#: subclasses share the one sentinel instead of each minting its own.
-_WATCH = object()
+#: ``_dispatch_line`` return value for an accepted ``watch``: the queue
+#: already subscribed before the ack was written.
+class _WatchSubscription:
+    def __init__(self, queue: Any) -> None:
+        self.queue = queue
+
 
 #: Sprint 010 ticket 002's own two new local-``EventBus`` event types,
 #: fired by :meth:`BaseAPIServer._op_rescan` for every row
@@ -555,20 +553,18 @@ class BaseAPIServer:
             assert record is not None
             return {"ok": True, "device": self._device_dict(record)}
 
-    def _op_watch(self) -> dict[str, Any]:
-        """``watch()`` (sprint 008 ticket 001): the request/ack half only
-        -- no precondition to check (unlike ``lock``/``unlock``, every
-        connection may watch), so this always succeeds. A concrete
-        subclass's dispatch writes this response, then hands the
-        connection to :meth:`_handle_watch` instead of returning to read
-        further request lines, exactly the way ``remote_api
-        .RemoteAPIServer``'s ``stream`` op already switches a connection
-        out of ordinary request/response dispatch (see that module's own
-        "Protocol synchronization note").
-        """
-        return {"ok": True}
+    def _op_watch(self, wfile: Any) -> _WatchSubscription:
+        """Subscribe, then write the ack, so an event published once the
+        client has the ack is never missed."""
+        q = self._eventbus.subscribe()
+        try:
+            self._write(wfile, {"ok": True})
+        except BaseException:
+            self._eventbus.unsubscribe(q)
+            raise
+        return _WatchSubscription(q)
 
-    def _handle_watch(self, wfile: Any) -> None:
+    def _handle_watch(self, wfile: Any, sub: _WatchSubscription) -> None:
         """``watch``'s data half: subscribe to :attr:`_eventbus` and
         write every event it produces to ``wfile``, one JSON line each,
         until the connection breaks or is closed from the other end.
@@ -587,7 +583,7 @@ class BaseAPIServer:
         that a broken connection never explicitly removes is exactly the
         "leaked queue" this ticket's acceptance criteria rule out.
         """
-        q = self._eventbus.subscribe()
+        q = sub.queue
         try:
             while True:
                 event = q.get()

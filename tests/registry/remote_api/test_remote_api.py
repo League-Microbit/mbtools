@@ -617,6 +617,24 @@ def test_watch_acks_then_streams_published_events_in_order(remote_server):
     client.close()
 
 
+def test_watch_event_published_at_ack_time_is_not_lost(remote_server):
+    bus = EventBus()
+    srv = remote_server(eventbus=bus)
+    event = {"type": "detach", "uid": LOCAL_UID}
+    real_write = srv._write
+
+    def write(wfile, obj):
+        real_write(wfile, obj)
+        if obj == {"ok": True}:
+            bus.publish(event)
+
+    srv._write = write
+    client = _Client(srv.bound_port)
+    assert client.request({"op": "watch"}) == {"ok": True}
+    assert client.recv() == event
+    client.close()
+
+
 def test_watch_fans_out_to_every_connected_watcher(remote_server):
     bus = EventBus()
     srv = remote_server(eventbus=bus)

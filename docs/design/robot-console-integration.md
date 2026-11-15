@@ -172,7 +172,8 @@ machine" requires.
    port actually bound, not the one requested. robot-console already reads the relay and
    names ports from mDNS rather than hard-coding them.
 2. **`watch` op** on the local socket and the remote port: after the `ok`
-   reply, the server pushes JSON-lines events with the same types as the PUB
+   reply, the server pushes JSON-lines events (an event published after the
+   client has the `ok` is never missed) with the same types as the PUB
    bus (`attach`, `detach`, `identity`, `lock_state`, `name_set`,
    `name_clear`, plus `peer_up` / `peer_down`). This keeps Node clients off
    ZeroMQ.
