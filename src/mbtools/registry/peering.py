@@ -237,6 +237,7 @@ from mbtools.registry.eventbus import EventBus
 from mbtools.registry.locks import format_lock_suffix
 from mbtools.registry.netaddr import local_ip, local_ipv4s, pick_reachable
 from mbtools.registry.identity import ProbeResult
+from mbtools.registry.channelmap import ChannelMap
 from mbtools.registry.virtual import is_virtual, is_virtual_uid
 from mbtools.registry.store import (
     STATE_ATTACHED_NO_ANNOUNCE,
@@ -298,6 +299,10 @@ TXT_SNAPSHOT_PORT = "snapshot_port"
 #: order, so a browser reads the order from here and connects to the first
 #: address on one of its own subnets (:func:`_choose_address`).
 TXT_ADDRS = "addrs"
+TXT_MAP = "map"
+TXT_MAP_REV = "map_rev"
+TXT_CHANNEL_PREFIX = "ch."
+MAX_TXT_CHANNELS = 40
 
 #: How long a discovered instance's full ``ServiceInfo`` (address/port/TXT)
 #: is given to resolve before giving up on that one discovery event.
@@ -637,7 +642,12 @@ def _apply_snapshot_name(store: Store, data: dict[str, Any]) -> None:
     store.set(data["name"], data["channel"], data["group"])
 
 
-def _apply_event(store: Store, host: str, event: dict[str, Any]) -> None:
+def _apply_event(
+    store: Store,
+    host: str,
+    event: dict[str, Any],
+    channel_map: ChannelMap | None = None,
+) -> None:
     """Apply one live event dict (from a peer's PUB stream) into
     ``store``, tagged with ``host`` -- ticket 005's acceptance criterion
     "applies each subsequent attach/detach/identity/lock_state event the
@@ -737,6 +747,8 @@ def _apply_event(store: Store, host: str, event: dict[str, Any]) -> None:
                 )
             else:
                 store.clear(name)
+        elif channel_map is not None and channel_map.handle_event(host, event):
+            pass
         else:
             logger.warning("peering: unknown event type %r from %s", event_type, host)
     except KeyError:
@@ -817,8 +829,10 @@ class _BrowseListener:
         own_addresses: tuple[str, ...] = (),
         resolve_timeout_ms: int = _DEFAULT_RESOLVE_TIMEOUT_MS,
         on_peer_ready: Callable[[str, str, int, int], None] | None = None,
+        on_txt: Callable[[str, dict[str, str]], None] | None = None,
     ) -> None:
         self._store = store
+        self._on_txt = on_txt
         self._service_type = service_type
         self._own_address = own_address
         self._own_addresses = {own_address, *own_addresses}
@@ -852,6 +866,8 @@ class _BrowseListener:
         if self._own_host is not None and host == self._own_host:
             return  # this instance's own advertisement -- never a peer of itself
         txt = _decode_txt(getattr(info, "properties", None))
+        if self._on_txt is not None:
+            self._on_txt(host, txt)
         address = _choose_address(info, txt)
         port = getattr(info, "port", None)
         if address in self._own_addresses and port == self._own_port:
@@ -937,9 +953,11 @@ class _PeerLink:
         snapshot_timeout_ms: int = _DEFAULT_SNAPSHOT_TIMEOUT_MS,
         lock: threading.RLock | None = None,
         auth_token: str | None = None,
+        channel_map: ChannelMap | None = None,
     ) -> None:
         self._host = host
         self._store = store
+        self._channel_map = channel_map
         self._zmq = zmq_module
         self._ctx = context
         self._pub_address = pub_address
@@ -1231,6 +1249,15 @@ class _PeerLink:
                         self._host,
                     )
 
+            if self._channel_map is not None and ("map" in reply_obj or "reports" in reply_obj):
+                try:
+                    self._channel_map.apply_snapshot(self._host, reply_obj)
+                except Exception:
+                    logger.exception(
+                        "peering: failed applying snapshot channel map from %s",
+                        self._host,
+                    )
+
         # ticket 010: never resurrect a link this instance already saw
         # zmq.EVENT_DISCONNECTED for -- see _monitor_loop's own comment.
         # This snapshot fetch runs on its own thread now (this ticket's
@@ -1268,7 +1295,7 @@ class _PeerLink:
             try:
                 event = json.loads(message.decode("utf-8"))
                 with self._lock:
-                    _apply_event(self._store, self._host, event)
+                    _apply_event(self._store, self._host, event, self._channel_map)
             except Exception:
                 logger.exception("peering: failed applying event from %s", self._host)
 
@@ -1471,9 +1498,21 @@ class PeerDiscovery:
         self_check_interval_s: float = _DEFAULT_SELF_CHECK_INTERVAL_S,
         address_check_interval_s: float = _DEFAULT_ADDRESS_CHECK_INTERVAL_S,
         eventbus: EventBus | None = None,
+        channel_map: ChannelMap | None = None,
     ) -> None:
         self._store = store
         self._host = host if host is not None else _short_hostname()
+        self._channel_map = channel_map
+        self._map_peers: set[str] = set()
+        self._map_peers_lock = threading.Lock()
+        self._txt_lock = threading.RLock()
+        self._txt_dirty = threading.Event()
+        self._txt_thread: threading.Thread | None = None
+        self._advertised_map: tuple[Any, ...] | None = None
+        if channel_map is not None:
+            channel_map.publisher = self.publish_event
+            channel_map.reachable_map_peers = self.reachable_map_peers
+            channel_map.on_change = self._schedule_txt_refresh
         #: Every address this instance advertises, most-preferred first --
         #: just ``advertise_address`` when one is given explicitly.
         self._advertise_addresses = (
@@ -1600,6 +1639,7 @@ class PeerDiscovery:
         self._zc = self._zc_module.Zeroconf()
 
         self._own_info = self._build_own_info(f"{self._host}.{self._service_type}")
+        self._advertised_map = tuple(sorted(self._map_txt().items()))
         self._zc.register_service(self._own_info, allow_name_change=True)
         # ticket 010: explicit, always-on record of which single address
         # this instance chose to advertise (Decision 10's candidate 2,
@@ -1625,6 +1665,7 @@ class PeerDiscovery:
             own_port=self._remote_port,
             own_host=self._host,
             on_peer_ready=self.connect_peer,
+            on_txt=self.note_peer_txt,
         )
         self._listener = listener
         self._browser = self._zc_module.ServiceBrowser(
@@ -1658,22 +1699,26 @@ class PeerDiscovery:
             cancel = getattr(self._browser, "cancel", None)
             if callable(cancel):
                 cancel()
-        if self._zc is not None:
-            if self._own_info is not None:
-                try:
-                    self._zc.unregister_service(self._own_info)
-                except Exception:
-                    logger.exception("peering: error unregistering own service")
-            self._zc.close()
-        self._zc = None
-        self._own_info = None
-        self._browser = None
+        with self._txt_lock:
+            if self._zc is not None:
+                if self._own_info is not None:
+                    try:
+                        self._zc.unregister_service(self._own_info)
+                    except Exception:
+                        logger.exception("peering: error unregistering own service")
+                self._zc.close()
+            self._zc = None
+            self._own_info = None
+            self._browser = None
 
         with self._peer_links_lock:
             links = list(self._peer_links.values())
             self._peer_links.clear()
         for link in links:
             link.stop()
+        if self._txt_thread is not None:
+            self._txt_thread.join(timeout=2.0)
+            self._txt_thread = None
 
         self._rep_stop_event.set()
         if self._rep_thread is not None:
@@ -1704,6 +1749,7 @@ class PeerDiscovery:
             TXT_PUB_PORT: str(self._pub_port),
             TXT_SNAPSHOT_PORT: str(self._snapshot_port),
             TXT_ADDRS: ",".join(self._advertise_addresses),
+            **self._map_txt(),
         }
         return self._zc_module.ServiceInfo(
             self._service_type,
@@ -1713,6 +1759,70 @@ class PeerDiscovery:
             properties=_encode_txt(txt),
             server=f"{self._host}.local.",
         )
+
+    def _map_txt(self) -> dict[str, str]:
+        if self._channel_map is None:
+            return {}
+        store = self._channel_map.store
+        reserved = [r for r in store.map_rows() if r["kind"] == "reserved"]
+        txt = {TXT_MAP: "1", TXT_MAP_REV: str(store.map_rev())}
+        for row in reserved[:MAX_TXT_CHANNELS]:
+            txt[f"{TXT_CHANNEL_PREFIX}{row['name']}"] = str(row["channel"])
+        return txt
+
+    def note_peer_txt(self, host: str, txt: dict[str, str]) -> None:
+        with self._map_peers_lock:
+            if txt.get(TXT_MAP) == "1":
+                self._map_peers.add(host)
+            else:
+                self._map_peers.discard(host)
+
+    def map_peers(self) -> list[str]:
+        """Peers whose mDNS TXT record advertises ``map=1``."""
+        with self._map_peers_lock:
+            return sorted(self._map_peers)
+
+    def reachable_map_peers(self) -> list[str]:
+        out = []
+        for host in self.map_peers():
+            peer = self._store.get_peer(host)
+            if peer is not None and peer.reachable:
+                out.append(host)
+        return out
+
+    def _schedule_txt_refresh(self) -> None:
+        self._txt_dirty.set()
+        with self._txt_lock:
+            if self._txt_thread is not None and self._txt_thread.is_alive():
+                return
+            self._txt_thread = threading.Thread(
+                target=self._txt_loop, name="peering-map-txt", daemon=True
+            )
+            self._txt_thread.start()
+
+    def _txt_loop(self) -> None:
+        while self._txt_dirty.is_set():
+            self._txt_dirty.clear()
+            try:
+                self.refresh_map_txt()
+            except Exception:
+                logger.exception("peering: map TXT refresh failed")
+
+    def refresh_map_txt(self) -> bool:
+        """Re-announce the TXT record when the map changed; True if it did."""
+        if self._channel_map is None:
+            return False
+        with self._txt_lock:
+            if self._zc is None or self._own_info is None:
+                return False
+            signature = tuple(sorted(self._map_txt().items()))
+            if signature == self._advertised_map:
+                return False
+            self._advertised_map = signature
+            info = self._build_own_info(self._own_info.name)
+            self._zc.update_service(info)
+            self._own_info = info
+            return True
 
     def refresh_addresses(self) -> bool:
         """Re-read this host's LAN addresses and, when they changed,
@@ -1741,9 +1851,10 @@ class PeerDiscovery:
         )
         self._advertise_addresses = new
         self._advertise_address = new[0]
-        info = self._build_own_info(self._own_info.name)
-        self._zc.update_service(info)
-        self._own_info = info
+        with self._txt_lock:
+            info = self._build_own_info(self._own_info.name)
+            self._zc.update_service(info)
+            self._own_info = info
         if self._listener is not None:
             self._listener._own_address = new[0]
             self._listener._own_addresses = {new[0], *new}
@@ -1853,12 +1964,13 @@ class PeerDiscovery:
                 payload = json.dumps({"error": "unauthorized"}).encode("utf-8")
             else:
                 with self._lock:
-                    payload = json.dumps(
-                        {
-                            "devices": _snapshot_payload(self._store),
-                            "names": _snapshot_name_payload(self._store),
-                        }
-                    ).encode("utf-8")
+                    reply: dict[str, Any] = {
+                        "devices": _snapshot_payload(self._store),
+                        "names": _snapshot_name_payload(self._store),
+                    }
+                    if self._channel_map is not None:
+                        reply.update(self._channel_map.snapshot_payload())
+                    payload = json.dumps(reply).encode("utf-8")
             self._rep_socket.send(payload)
 
     def _token_ok(self, message: bytes) -> bool:
@@ -1947,6 +2059,7 @@ class PeerDiscovery:
             on_reachable=self._on_peer_reachable,
             lock=self._lock,
             auth_token=self._auth_token,
+            channel_map=self._channel_map,
         )
         with self._peer_links_lock:
             self._peer_links[host] = link

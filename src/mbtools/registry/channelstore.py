@@ -198,6 +198,11 @@ class ChannelStore:
                 if (incoming["version_ts"], incoming["version_host"]) <= (
                     row["version_ts"], row["version_host"]
                 ):
+                    if new["last_seen"] > row["last_seen"]:
+                        row["last_seen"] = new["last_seen"]
+                        row["seen_channel"] = new["seen_channel"]
+                        self._put(row)
+                        self._conn.commit()
                     return False
                 if row["last_seen"] > new["last_seen"]:
                     new["last_seen"] = row["last_seen"]

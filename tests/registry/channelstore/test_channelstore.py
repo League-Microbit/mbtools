@@ -234,3 +234,17 @@ def test_no_time_time_call():
     src = pathlib.Path(__file__).parents[3] / "src/mbtools/registry/channelstore.py"
     code = [l for l in src.read_text().splitlines() if "time.time" in l]
     assert code == ["        clock: Callable[[], float] = time.time,"]
+
+
+def test_map_row_losing_version_still_raises_last_seen(cs):
+    cs.map_row(row(NAME, 70, "reserved", 5.0, last_seen=5.0))
+    rev = cs.map_rev()
+    assert not cs.map_row(
+        row(NAME, 71, "reserved", 4.0, last_seen=9.0, seen_channel=33)
+    )
+    stored = cs.get_row(NAME)
+    assert (stored["channel"], stored["version_ts"]) == (70, 5.0)
+    assert (stored["last_seen"], stored["seen_channel"]) == (9.0, 33)
+    assert cs.map_rev() == rev
+    assert not cs.map_row(row(NAME, 71, "reserved", 4.0, last_seen=8.0, seen_channel=1))
+    assert cs.get_row(NAME)["seen_channel"] == 33

@@ -2,7 +2,9 @@
 id: '001'
 title: 'Channel store: tables, storage and merge rules, injectable clock'
 status: done
-use-cases: [SUC-001, SUC-004]
+use-cases:
+- SUC-001
+- SUC-004
 depends-on: []
 github-issue: ''
 issue: fleet-channel-map.md
