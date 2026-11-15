@@ -1,7 +1,7 @@
 ---
 id: '011'
 title: Fleet channel map in mbregistry
-status: executing
+status: done
 branch: sprint/011-fleet-channel-map-in-mbregistry
 use-cases:
 - SUC-001
