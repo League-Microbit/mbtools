@@ -76,6 +76,11 @@ One row per robot name.
 | `seen_channel` | INTEGER | channel in that report; NULL if the robot was never reported |
 | `version_ts` | REAL | version, part one |
 | `version_host` | TEXT | version, part two: the host that wrote this version |
+| `radio_group` | INTEGER | radio group reserved with `channel`; NULL means the group the name derives |
+| `seen_group` | INTEGER | radio group in the newest association report; NULL if the reporter did not say |
+
+A row from a registry older than the two group columns arrives without them and
+is stored with NULL.
 
 `kind`:
 
@@ -88,7 +93,7 @@ One row per robot name.
 
 A channel is **occupied** when a `reserved` or `default` row names it.
 
-Rows over the wire and in `map_list` carry exactly these nine columns;
+Rows over the wire and in `map_list` carry exactly these eleven columns;
 `map_list` and the `watch` event add `conflict` and `mismatch` (section 10.8).
 
 ### 3.2 `channel_report`
@@ -169,7 +174,7 @@ so new types do not break older peers.
 `map_seen`: sent when a client submits an association report.
 
 ```json peer map_seen
-{"type": "map_seen", "host": "alpha", "name": "gopiv", "channel": 12, "seen_at": 1000000.0}
+{"type": "map_seen", "host": "alpha", "name": "gopiv", "channel": 12, "seen_at": 1000000.0, "group": null}
 ```
 
 `map_claim`: sent by the owner when it starts a reservation. `displaces` is the
@@ -202,7 +207,7 @@ name of the robot whose old row the claim would replace, or null.
 displaced.
 
 ```json peer map_row
-{"type": "map_row", "host": "alpha", "name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000000.000001, "version_host": "alpha"}
+{"type": "map_row", "host": "alpha", "name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000000.000001, "version_host": "alpha", "radio_group": null, "seen_group": null}
 ```
 
 ### 5.2 Join snapshot
@@ -212,12 +217,12 @@ A registry that connects to a peer fetches that peer's snapshot (REQ/REP, port
 keys. Registries without the map do not send them, and ignore them when they
 receive them.
 
-- `"map"`: every `channel_map` row (the nine columns).
+- `"map"`: every `channel_map` row (the eleven columns).
 - `"reports"`: for each network and channel, the 20 newest reports, with all
   thirteen columns including `received_at`.
 
 ```json snapshot map_snapshot
-{"map": [{"name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000000.000001, "version_host": "alpha"}], "reports": [{"report_id": "0b7a3c5f1d2e4a68b9c0d1e2f3a4b5c6", "network_mac": "aa:bb:cc:dd:ee:01", "network_label": null, "channel": 63, "loss_pct": 2.5, "polls_sent": 120, "polls_lost": 3, "window_s": 300.0, "robot": "gopiv", "relay": "pugit", "reporter_host": "alpha", "measured_at": 1000000.0, "received_at": 1000000.0}]}
+{"map": [{"name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000000.000001, "version_host": "alpha", "radio_group": null, "seen_group": null}], "reports": [{"report_id": "0b7a3c5f1d2e4a68b9c0d1e2f3a4b5c6", "network_mac": "aa:bb:cc:dd:ee:01", "network_label": null, "channel": 63, "loss_pct": 2.5, "polls_sent": 120, "polls_lost": 3, "window_s": 300.0, "robot": "gopiv", "relay": "pugit", "reporter_host": "alpha", "measured_at": 1000000.0, "received_at": 1000000.0}]}
 ```
 
 Rows and reports in a snapshot go through the same rules as live events
@@ -272,6 +277,8 @@ are not the source of truth, and nothing in the registry reads them.
 2. Row exists: set `last_seen` to the larger of the stored value and `seen_at`,
    and `seen_channel` to `channel` when `seen_at` is the newer. A `none` row
    becomes `default` if `channel` is the name-derived channel.
+   `seen_group` follows `group`; a report without one keeps the known group
+   while the channel is the same and clears it when the channel changed.
 3. A `map_seen` never changes the `channel` of a `reserved` row. A reserved robot
    heard on another channel is a mismatch (section 10.8).
 
@@ -318,7 +325,7 @@ sequenceDiagram
     participant C as Console
     participant A as Owner registry
     participant P as Peer registries (map=1)
-    C->>A: map_reserve {name, channel?}
+    C->>A: map_reserve {name, channel?, group?}
     Note over A: not owner: not_owner<br/>pick a channel (section 8)
     A->>P: map_claim
     P-->>A: map_ack / map_nack
@@ -346,7 +353,7 @@ sequenceDiagram
 
 In words:
 
-1. `map_reserve(name, channel?)`. Refuse with `not_owner` unless the robot is
+1. `map_reserve(name, channel?, group?)`. `group` is stored with the channel at commit. Refuse with `not_owner` unless the robot is
    attached here. A named channel is checked against the range
    (`channel_out_of_range`) and against this registry's own rows and live claims
    (`held`, `claimed`). With no channel, take the best free one (section 8). If
@@ -498,7 +505,7 @@ A report that breaks a rule of section 6.1:
 ### 10.2 `map_seen`
 
 Record that a robot was heard on a channel (an association report). Arguments:
-`name`, `channel` (0-83), `seen_at?` (default: now). Answers the robot's row
+`name`, `channel` (0-83), `seen_at?` (default: now), `group?` (0-255). Answers the robot's row
 after the merge of section 6.2. Replicated to every peer.
 
 Errors: `invalid_request` (channel outside 0-83), `no_channel_map`.
@@ -508,7 +515,7 @@ Errors: `invalid_request` (channel outside 0-83), `no_channel_map`.
 ```
 
 ```json answer report_assoc
-{"ok": true, "row": {"name": "gopiv", "channel": 12, "kind": "default", "owner_host": null, "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000000.0, "version_host": "alpha"}}
+{"ok": true, "row": {"name": "gopiv", "channel": 12, "kind": "default", "owner_host": null, "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000000.0, "version_host": "alpha", "radio_group": null, "seen_group": null}}
 ```
 
 ### 10.3 `channels_scores`
@@ -642,7 +649,7 @@ displaced robot gets a `none` row. Errors: `unknown_claim`, `claim_expired`,
 ```
 
 ```json answer commit
-{"ok": true, "row": {"name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": null, "version_ts": 1000000.000001, "version_host": "alpha"}}
+{"ok": true, "row": {"name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": null, "version_ts": 1000000.000001, "version_host": "alpha", "radio_group": null, "seen_group": null}}
 ```
 
 `map_release(claim_id)` drops one of this registry's own claims. `released` is
@@ -697,7 +704,7 @@ row, and answers it. Errors: `not_owner`, `invalid_request`, `no_channel_map`.
 ```
 
 ```json answer clear
-{"ok": true, "row": {"name": "gopiv", "channel": null, "kind": "none", "owner_host": null, "set_at": 1000031.0, "last_seen": 1000000.0, "seen_channel": null, "version_ts": 1000031.0, "version_host": "alpha"}}
+{"ok": true, "row": {"name": "gopiv", "channel": null, "kind": "none", "owner_host": null, "set_at": 1000031.0, "last_seen": 1000000.0, "seen_channel": null, "version_ts": 1000031.0, "version_host": "alpha", "radio_group": null, "seen_group": null}}
 ```
 
 ### 10.8 `map_list`
@@ -706,8 +713,8 @@ Every row, sorted by name, each with two more fields. No arguments.
 
 - `conflict`: true when another `reserved` or `default` row holds the same
   channel.
-- `mismatch`: true when a `reserved` robot was last heard on a channel other than
-  its own, or when a `none` row has a `seen_channel` (a robot heard that has no
+- `mismatch`: true when a `reserved` robot was last heard on a channel or group
+  other than its own (groups compare only when both are known), or when a `none` row has a `seen_channel` (a robot heard that has no
   assigned channel).
 
 A commit sets `last_seen` to now (the caller has just talked to the robot) and
@@ -723,7 +730,7 @@ it again, and one on the derived channel turns the row into `default`. A
 ```
 
 ```json answer list
-{"ok": true, "rows": [{"name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": null, "version_ts": 1000000.000001, "version_host": "alpha", "conflict": false, "mismatch": false}]}
+{"ok": true, "rows": [{"name": "gopiv", "channel": 63, "kind": "reserved", "owner_host": "alpha", "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": null, "version_ts": 1000000.000001, "version_host": "alpha", "radio_group": null, "seen_group": null, "conflict": false, "mismatch": false}]}
 ```
 
 ### 10.9 A registry without the map
@@ -755,11 +762,11 @@ the row with `conflict` and `mismatch` and the envelope fields `"type":
 ```
 
 ```json event watch_event
-{"type": "map_row", "host": "alpha", "name": "gopiv", "channel": 12, "kind": "default", "owner_host": null, "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000000.0, "version_host": "alpha", "conflict": false, "mismatch": false}
+{"type": "map_row", "host": "alpha", "name": "gopiv", "channel": 12, "kind": "default", "owner_host": null, "set_at": 1000000.0, "last_seen": 1000000.0, "seen_channel": 12, "version_ts": 1000000.0, "version_host": "alpha", "radio_group": null, "seen_group": null, "conflict": false, "mismatch": false}
 ```
 
 The event fires when a row is created, when its `channel`, `kind` or
-`seen_channel` changes, and on every commit or clear. It does **not** fire for a
+`seen_channel` or `seen_group` changes, and on every commit or clear. It does **not** fire for a
 bare `last_seen` refresh (a robot heard again on the same channel). Loss reports
 do not fire it. An event published after the acknowledgement is received is never missed. A
 client that wants a point-in-time view calls `map_list` first, then watches.
@@ -781,9 +788,9 @@ for machine-readable output).
 `mbregistry map` lists the map with conflicts and mismatches:
 
 ```text cli map
-NAME   CHANNEL  KIND      OWNER  LAST SEEN  STATUS
------  -------  --------  -----  ---------  ----------------------
-gopiv  63       reserved  alpha  2h ago     MISMATCH (heard on 12)
+NAME   CHANNEL  GROUP  KIND      OWNER  LAST SEEN  STATUS
+-----  -------  -----  --------  -----  ---------  ----------------------
+gopiv  63       30     reserved  alpha  2h ago     MISMATCH (heard on 12)
 ```
 
 `mbregistry map check` prints one line per problem and exits 1 when there is a

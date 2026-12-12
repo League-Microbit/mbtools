@@ -46,7 +46,7 @@ RANGE_ENV = "MBREGISTRY_CHANNEL_RANGE"
 
 _ROW_COLS = (
     "name", "channel", "kind", "owner_host", "set_at", "last_seen",
-    "seen_channel", "version_ts", "version_host",
+    "seen_channel", "version_ts", "version_host", "radio_group", "seen_group",
 )
 _KINDS = (KIND_RESERVED, KIND_DEFAULT, KIND_NONE)
 
@@ -61,6 +61,7 @@ class Claim:
     displaces: str | None
     expires: float
     own: bool = False
+    group: int | None = None
 
     def key(self) -> tuple[float, str]:
         return (self.claimed_at, self.host)
@@ -194,10 +195,12 @@ class ChannelMap:
         row = self.store.get_row(name)
         if row is None or row["kind"] != KIND_RESERVED:
             return None
-        try:
-            group = name_to_radio(name)[1]
-        except ValueError:
-            return None
+        group = row["radio_group"]
+        if group is None:
+            try:
+                group = name_to_radio(name)[1]
+            except ValueError:
+                return None
         return row["channel"], group, row["set_at"] or row["version_ts"] or 0.0
 
     def publish(self, event_type: str, payload: dict[str, Any]) -> None:
@@ -209,9 +212,11 @@ class ChannelMap:
             k: v for k, v in report.items() if k != "received_at"
         })
 
-    def publish_seen(self, name: str, channel: int, seen_at: float) -> None:
+    def publish_seen(
+        self, name: str, channel: int, seen_at: float, group: int | None = None
+    ) -> None:
         self.publish(EVENT_MAP_SEEN, {
-            "name": name, "channel": channel, "seen_at": seen_at,
+            "name": name, "channel": channel, "seen_at": seen_at, "group": group,
         })
 
     def publish_claim(self, claim: Claim) -> None:
@@ -237,10 +242,11 @@ class ChannelMap:
     def add_own_claim(
         self, claim_id: str, name: str, channel: int, claimed_at: float,
         displaces: str | None = None, ttl: float = CLAIM_TTL_S,
+        group: int | None = None,
     ) -> Claim:
         claim = Claim(
             claim_id, self.host, name, channel, claimed_at, displaces,
-            self.now() + ttl, own=True,
+            self.now() + ttl, own=True, group=group,
         )
         with self._lock:
             self._claims[claim_id] = claim
@@ -306,7 +312,8 @@ class ChannelMap:
 
     def _apply_seen(self, host: str, event: dict[str, Any]) -> None:
         row = self.store.map_seen(
-            str(event["name"]), int(event["channel"]), float(event["seen_at"])
+            str(event["name"]), int(event["channel"]), float(event["seen_at"]),
+            None if event.get("group") is None else int(event["group"]),
         )
         self._tell(row)
 
@@ -470,8 +477,14 @@ class ChannelMap:
                 return Claimed(f"channel {channel} claimed by {claim.name}", claim.name)
         return None
 
-    def reserve(self, name: str, channel: int | None = None) -> dict[str, Any]:
-        """Claim a channel for ``name``; returns claim_id, channel, displaces."""
+    def reserve(
+        self, name: str, channel: int | None = None, group: int | None = None
+    ) -> dict[str, Any]:
+        """Claim a channel for ``name``; returns claim_id, channel, displaces.
+
+        ``group`` is recorded with the channel on commit; None means the
+        group the name derives. Channels alone are exclusive.
+        """
         if not self.is_owned(name):
             raise NotOwner(f"{name} is not attached to this host")
         if channel is not None:
@@ -483,7 +496,7 @@ class ChannelMap:
             error = self._local_conflict(name, channel, None)
             if error is not None:
                 raise error
-            error, granted = self._attempt(name, channel, None)
+            error, granted = self._attempt(name, channel, None, group)
             if error is not None:
                 raise error
             return granted
@@ -499,7 +512,7 @@ class ChannelMap:
                     break
                 pick, displaces = taken
             tried.add(pick)
-            last, granted = self._attempt(name, pick, displaces)
+            last, granted = self._attempt(name, pick, displaces, group)
             if last is None:
                 return granted
         raise NoChannel(
@@ -507,10 +520,10 @@ class ChannelMap:
         )
 
     def _attempt(
-        self, name: str, channel: int, displaces: str | None
+        self, name: str, channel: int, displaces: str | None, group: int | None
     ) -> tuple[ChannelMapError | None, dict[str, Any]]:
         claim = self.add_own_claim(
-            uuid.uuid4().hex, name, channel, self.now(), displaces
+            uuid.uuid4().hex, name, channel, self.now(), displaces, group=group
         )
         peers = list(self.reachable_map_peers() if self.reachable_map_peers else [])
         waiter = _Waiter(peers)
@@ -568,7 +581,9 @@ class ChannelMap:
         for other in self.store.occupied_channels().get(claim.channel, ()):
             if other not in (claim.name, claim.displaces):
                 raise Held(f"channel {claim.channel} held by {other}", other)
-        rows = self.store.commit_row(claim.name, claim.channel, claim.displaces)
+        rows = self.store.commit_row(
+            claim.name, claim.channel, claim.displaces, claim.group
+        )
         self.drop_claim(claim_id)
         for row in rows:
             self.publish_row(row)
@@ -602,11 +617,13 @@ class ChannelMap:
             self.notify_changed()
         return stored
 
-    def seen(self, name: str, channel: int, seen_at: float) -> dict[str, Any]:
+    def seen(
+        self, name: str, channel: int, seen_at: float, group: int | None = None
+    ) -> dict[str, Any]:
         before = self.store.get_row(name)
-        row = self.store.map_seen(name, channel, seen_at)
-        self.publish_seen(name, channel, seen_at)
-        keys = ("channel", "kind", "seen_channel")
+        row = self.store.map_seen(name, channel, seen_at, group)
+        self.publish_seen(name, channel, seen_at, group)
+        keys = ("channel", "kind", "seen_channel", "seen_group")
         if before is None or any(before[k] != row[k] for k in keys):
             self._tell(row)
         self.notify_changed()

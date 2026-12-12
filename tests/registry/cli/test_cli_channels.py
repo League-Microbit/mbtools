@@ -81,7 +81,7 @@ def test_map_table_and_json(rig, capsys):
     cm.seen("gopiv", 40, time.time())
     code, out, _ = run(srv, capsys, "map")
     assert code == EXIT_OK
-    assert out.splitlines()[0].split() == ["NAME", "CHANNEL", "KIND", "OWNER", "LAST", "SEEN", "STATUS"]
+    assert out.splitlines()[0].split() == ["NAME", "CHANNEL", "GROUP", "KIND", "OWNER", "LAST", "SEEN", "STATUS"]
     assert "vevov" in out and "reserved" in out
     code, rows = run_json(srv, capsys, "map", "--json")
     assert code == EXIT_OK

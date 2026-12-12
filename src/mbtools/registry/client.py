@@ -391,12 +391,15 @@ class ChannelMapOps:
         return list(self._request(payload)["reports"])
 
     def map_seen(
-        self, name: str, channel: int, seen_at: float | None = None
+        self, name: str, channel: int, seen_at: float | None = None,
+        group: int | None = None,
     ) -> dict[str, Any]:
         """Record that ``name`` was heard on ``channel``; returns its row."""
         payload: dict[str, Any] = {"op": "map_seen", "name": name, "channel": channel}
         if seen_at is not None:
             payload["seen_at"] = seen_at
+        if group is not None:
+            payload["group"] = group
         return dict(self._request(payload)["row"])
 
     def map_list(self) -> list[dict[str, Any]]:
@@ -407,11 +410,15 @@ class ChannelMapOps:
         """Free channels in picking order."""
         return list(self._request({"op": "map_free"})["channels"])
 
-    def map_reserve(self, name: str, channel: int | None = None) -> dict[str, Any]:
+    def map_reserve(
+        self, name: str, channel: int | None = None, group: int | None = None
+    ) -> dict[str, Any]:
         """Claim a channel; returns ``{"claim_id", "channel", "displaces"}``."""
         payload: dict[str, Any] = {"op": "map_reserve", "name": name}
         if channel is not None:
             payload["channel"] = channel
+        if group is not None:
+            payload["group"] = group
         resp = self._request(payload)
         return {k: resp[k] for k in ("claim_id", "channel", "displaces")}
 
