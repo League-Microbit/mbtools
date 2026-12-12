@@ -21,7 +21,7 @@ KEEP_REPORTS = 500
 
 _MAP_COLS = (
     "name", "channel", "kind", "owner_host", "set_at", "last_seen",
-    "seen_channel", "version_ts", "version_host",
+    "seen_channel", "version_ts", "version_host", "radio_group", "seen_group",
 )
 _REPORT_COLS = (
     "report_id", "network_mac", "network_label", "channel", "loss_pct",
@@ -155,7 +155,9 @@ class ChannelStore:
             ).fetchall()
         return [{k: r[k] for k in _REPORT_COLS} for r in rows]
 
-    def map_seen(self, name: str, channel: int, seen_at: float) -> dict[str, Any]:
+    def map_seen(
+        self, name: str, channel: int, seen_at: float, group: int | None = None
+    ) -> dict[str, Any]:
         derived = _derived_channel(name)
         with self._lock:
             row = self.get_row(name)
@@ -171,12 +173,16 @@ class ChannelStore:
                     "seen_channel": channel,
                     "version_ts": seen_at,
                     "version_host": self.host,
+                    "radio_group": None,
+                    "seen_group": group,
                 }
                 self._put(row)
                 self._bump_rev()
             else:
                 if seen_at > row["last_seen"]:
                     row["last_seen"] = seen_at
+                    if group is not None or channel != row["seen_channel"]:
+                        row["seen_group"] = group
                     row["seen_channel"] = channel
                 if row["kind"] == KIND_NONE and channel == derived:
                     row.update(
@@ -201,14 +207,16 @@ class ChannelStore:
                     if new["last_seen"] > row["last_seen"]:
                         row["last_seen"] = new["last_seen"]
                         row["seen_channel"] = new["seen_channel"]
+                        row["seen_group"] = new["seen_group"]
                         self._put(row)
                         self._conn.commit()
                     return False
                 if row["last_seen"] > new["last_seen"]:
                     new["last_seen"] = row["last_seen"]
                     new["seen_channel"] = row["seen_channel"]
-            if row is None or (row["channel"], row["kind"]) != (
-                new["channel"], new["kind"]
+                    new["seen_group"] = row["seen_group"]
+            if row is None or (row["channel"], row["radio_group"], row["kind"]) != (
+                new["channel"], new["radio_group"], new["kind"]
             ):
                 self._bump_rev()
             self._put(new)
@@ -222,6 +230,7 @@ class ChannelStore:
     def _write(
         self, name: str, channel: int | None, kind: str, owner: str | None,
         ts: float | None = None, forget_seen: bool = False, touch: bool = False,
+        group: int | None = None,
     ) -> dict[str, Any]:
         old = self.get_row(name)
         now = self._clock()
@@ -235,18 +244,23 @@ class ChannelStore:
             "seen_channel": None if forget_seen or not old else old["seen_channel"],
             "version_ts": ts if ts is not None else self._next_version(old),
             "version_host": self.host,
+            "radio_group": group,
+            "seen_group": None if forget_seen or not old else old["seen_group"],
         }
-        if old is None or (old["channel"], old["kind"]) != (channel, kind):
+        if old is None or (old["channel"], old["radio_group"], old["kind"]) != (
+            channel, group, kind
+        ):
             self._bump_rev()
         self._put(row)
         return row
 
     def commit_row(
-        self, name: str, channel: int, displaces: str | None = None
+        self, name: str, channel: int, displaces: str | None = None,
+        group: int | None = None,
     ) -> list[dict[str, Any]]:
         """Write the reserved row (and a tombstone for ``displaces``)."""
         with self._lock:
-            rows = [self._write(name, channel, KIND_RESERVED, self.host, forget_seen=True, touch=True)]
+            rows = [self._write(name, channel, KIND_RESERVED, self.host, forget_seen=True, touch=True, group=group)]
             if displaces and displaces != name:
                 rows.append(self._write(displaces, None, KIND_NONE, None, forget_seen=True))
             self._conn.commit()
@@ -279,7 +293,11 @@ class ChannelStore:
             )
             seen = r["seen_channel"]
             r["mismatch"] = seen is not None and (
-                (r["kind"] == KIND_RESERVED and seen != r["channel"])
+                (r["kind"] == KIND_RESERVED and (
+                    seen != r["channel"]
+                    or (None not in (r["seen_group"], r["radio_group"])
+                        and r["seen_group"] != r["radio_group"])
+                ))
                 or r["kind"] == KIND_NONE
             )
         return rows

@@ -345,10 +345,10 @@ def test_slow_reserve_does_not_block_other_connections(rig, transport):
     started = threading.Event()
     real = rig.cm.reserve
 
-    def slow(name, channel=None):
+    def slow(name, channel=None, group=None):
         started.set()
         gate.wait(10)
-        return real(name, channel)
+        return real(name, channel, group)
 
     rig.cm.reserve = slow
     result = {}

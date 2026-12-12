@@ -245,6 +245,10 @@ SOURCE_DERIVED = "derived"
 SOURCE_REGISTRY = "registry"
 
 
+#: A radio address is a channel and a group; the map first held only the
+#: channel. Null means a writer that did not say: use the name's group.
+_CHANNEL_MAP_GROUP_COLUMNS = ("radio_group", "seen_group")
+
 _CHANNEL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS channel_map (
     name          TEXT PRIMARY KEY,
@@ -640,6 +644,12 @@ class Store:
         # per-column migration needed.
         self._conn.execute(_NAME_REGISTRY_SCHEMA)
         self._conn.executescript(_CHANNEL_SCHEMA)
+        map_columns = {
+            row["name"] for row in self._conn.execute("PRAGMA table_info(channel_map)")
+        }
+        for column in _CHANNEL_MAP_GROUP_COLUMNS:
+            if column not in map_columns:
+                self._conn.execute(f"ALTER TABLE channel_map ADD COLUMN {column} INTEGER")
 
     def shared_connection(self) -> tuple[sqlite3.Connection, threading.RLock]:
         """The connection and lock, for sibling modules that own other tables."""

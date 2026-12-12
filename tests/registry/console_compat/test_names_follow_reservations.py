@@ -147,3 +147,9 @@ def test_names_set_and_clear_are_unchanged(rig):
     assert rig.store.get_name(ROBOT).channel == 22
     rig.client().names_clear(ROBOT)
     assert rig.store.get_name(ROBOT) is None
+
+
+def test_reserved_group_is_answered_when_one_was_given(rig):
+    claim = rig.cm.reserve(ROBOT, RESERVED, 180)
+    rig.cm.commit(claim["claim_id"])
+    assert rig.get(ROBOT) == {"channel": RESERVED, "group": 180, "source": "registry"}

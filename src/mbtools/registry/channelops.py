@@ -134,6 +134,13 @@ def _reports(cmap: ChannelMap, req: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "reports": cmap.store.reports(mac, channel, limit)}
 
 
+def _group(req: dict[str, Any]) -> int | None:
+    group = _number(req, "group", required=False, integer=True)
+    if group is not None and not 0 <= group <= 255:
+        raise _Invalid(f"group {group} outside 0-255")
+    return group
+
+
 def _seen(cmap: ChannelMap, req: dict[str, Any]) -> dict[str, Any]:
     name = _text(req, "name")
     channel = _number(req, "channel", integer=True)
@@ -141,7 +148,8 @@ def _seen(cmap: ChannelMap, req: dict[str, Any]) -> dict[str, Any]:
         raise _Invalid(f"channel {channel} outside 0-83")
     seen_at = _number(req, "seen_at", required=False)
     return {"ok": True, "row": cmap.seen(
-        name, channel, float(seen_at if seen_at is not None else cmap.now())
+        name, channel, float(seen_at if seen_at is not None else cmap.now()),
+        _group(req),
     )}
 
 
@@ -156,7 +164,7 @@ def _free(cmap: ChannelMap, req: dict[str, Any]) -> dict[str, Any]:
 def _reserve(cmap: ChannelMap, req: dict[str, Any]) -> dict[str, Any]:
     name = _text(req, "name")
     channel = _number(req, "channel", required=False, integer=True)
-    return {"ok": True, **cmap.reserve(name, channel)}
+    return {"ok": True, **cmap.reserve(name, channel, _group(req))}
 
 
 def _commit(cmap: ChannelMap, req: dict[str, Any]) -> dict[str, Any]:

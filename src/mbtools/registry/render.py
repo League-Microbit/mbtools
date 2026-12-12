@@ -24,6 +24,7 @@ import time
 from typing import Any
 
 from mbtools.registry.identity import short_uid
+from mbtools.relay.naming import name_to_radio
 from mbtools.registry.store import (
     STATE_ATTACHED_NO_ANNOUNCE,
     STATE_ATTACHED_UNPROBED,
@@ -437,12 +438,16 @@ def _loss(value: float | None) -> str:
     return "unknown" if value is None else f"{value:.1f}%"
 
 
+def _address(channel: int | None, group: int | None) -> str:
+    return f"{channel}" if group is None else f"{channel} group {group}"
+
+
 def _map_status(row: dict[str, Any]) -> str:
     flags = []
     if row.get("conflict"):
         flags.append("CONFLICT")
     if row.get("mismatch"):
-        seen = row.get("seen_channel")
+        seen = _address(row.get("seen_channel"), row.get("seen_group"))
         flags.append(f"MISMATCH (heard on {seen})" if row["kind"] != "none" else
                      f"MISMATCH (on {seen}, none assigned)")
     return ", ".join(flags)
@@ -457,6 +462,7 @@ def render_map(rows: list[dict[str, Any]], *, now: float | None = None) -> str:
         [
             r["name"],
             "-" if r["channel"] is None else str(r["channel"]),
+            _group_of(r),
             r["kind"],
             r.get("owner_host") or "-",
             _age(r.get("last_seen"), now),
@@ -464,7 +470,18 @@ def render_map(rows: list[dict[str, Any]], *, now: float | None = None) -> str:
         ]
         for r in sorted(rows, key=lambda r: r["name"])
     ]
-    return _table(table, ["NAME", "CHANNEL", "KIND", "OWNER", "LAST SEEN", "STATUS"])
+    return _table(table, ["NAME", "CHANNEL", "GROUP", "KIND", "OWNER", "LAST SEEN", "STATUS"])
+
+
+def _group_of(row: dict[str, Any]) -> str:
+    if row["channel"] is None:
+        return "-"
+    if row.get("radio_group") is not None:
+        return str(row["radio_group"])
+    try:
+        return str(name_to_radio(row["name"])[1])
+    except ValueError:
+        return "-"
 
 
 def channel_of(row: dict[str, Any]) -> str:
@@ -482,12 +499,12 @@ def map_problems(
         if r.get("mismatch"):
             if r["kind"] == "none":
                 out.append(
-                    f"mismatch: {r['name']} has no channel but was heard on {r['seen_channel']}"
+                    f"mismatch: {r['name']} has no channel but was heard on {_address(r['seen_channel'], r.get('seen_group'))}"
                 )
             else:
                 out.append(
                     f"mismatch: {r['name']} is on channel {channel_of(r)} "
-                    f"but was heard on {r['seen_channel']}"
+                    f"but was heard on {_address(r['seen_channel'], r.get('seen_group'))}"
                 )
         channel = r["channel"]
         if r["kind"] != "none" and channel is not None and loss.get(channel, 0.0) >= BAD_LOSS_PCT:

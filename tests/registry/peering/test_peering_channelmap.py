@@ -42,6 +42,15 @@ def test_row_and_seen_replicate_live(nodes):
     assert b.cs.get_row("vevov")["seen_channel"] == 20
 
 
+def test_groups_replicate(nodes):
+    a, b = mesh(nodes, "alpha", "beta")
+    a.cm.publish_row(a.cs.commit_row("gopiv", 70, group=180)[0])
+    a.cm.publish_seen("vevov", 20, 1_000_005.0, 10)
+    assert wait_until(lambda: b.cs.get_row("vevov") is not None)
+    assert b.cs.get_row("gopiv")["radio_group"] == 180
+    assert b.cs.get_row("vevov")["seen_group"] == 10
+
+
 def test_stopped_registry_rejoins_with_newer_row(nodes, clock):
     a, b = mesh(nodes, "alpha", "beta")
     a.cm.publish_row(a.cs.commit_row("gopiv", 70)[0])

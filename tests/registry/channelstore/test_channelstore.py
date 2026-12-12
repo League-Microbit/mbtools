@@ -285,3 +285,46 @@ def test_map_row_losing_version_still_raises_last_seen(cs):
     assert cs.map_rev() == rev
     assert not cs.map_row(row(NAME, 71, "reserved", 4.0, last_seen=8.0, seen_channel=1))
     assert cs.get_row(NAME)["seen_channel"] == 33
+
+
+def test_group_is_kept_with_the_reservation_and_the_sighting(cs, clock):
+    cs.commit_row(NAME, 40, group=180)
+    assert cs.get_row(NAME)["radio_group"] == 180
+    clock.t += 1
+    seen = cs.map_seen(NAME, 40, clock.t, 180)
+    assert (seen["seen_channel"], seen["seen_group"]) == (40, 180)
+    assert not cs.marked_rows()[0]["mismatch"]
+
+
+def test_a_sighting_in_another_group_is_a_mismatch(cs, clock):
+    cs.commit_row(NAME, 40, group=180)
+    cs.map_seen(NAME, 40, clock.t + 1, 10)
+    assert cs.marked_rows()[0]["mismatch"]
+
+
+def test_a_sighting_without_a_group_keeps_it_only_on_the_same_channel(cs, clock):
+    cs.map_seen(NAME, 40, clock.t, 180)
+    assert cs.map_seen(NAME, 40, clock.t + 1)["seen_group"] == 180
+    assert cs.map_seen(NAME, 41, clock.t + 2)["seen_group"] is None
+
+
+def test_row_from_an_older_registry_has_no_group(cs):
+    assert cs.map_row(row(NAME, 40, "reserved", 5.0))
+    assert cs.get_row(NAME)["radio_group"] is None
+
+
+def test_group_columns_are_added_to_an_existing_map(tmp_path):
+    path = tmp_path / "devices.db"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE channel_map (name TEXT PRIMARY KEY, channel INTEGER, "
+        "kind TEXT NOT NULL, owner_host TEXT, set_at REAL, last_seen REAL NOT NULL, "
+        "seen_channel INTEGER, version_ts REAL NOT NULL, version_host TEXT NOT NULL)"
+    )
+    con.execute("INSERT INTO channel_map VALUES ('gopiv', 40, 'reserved', 'h', 1, 1, 40, 1, 'h')")
+    con.commit()
+    con.close()
+    store = Store(path)
+    kept = ChannelStore(store).get_row("gopiv")
+    store.close()
+    assert (kept["channel"], kept["radio_group"], kept["seen_group"]) == (40, None, None)
